@@ -48,6 +48,7 @@ public sealed class AntMovementEditor : Editor
         EditorGUILayout.LabelField("NAVIGATION STATUS", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(Ant.NavigationStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.VisualNavigationStatus, MessageType.None);
+        EditorGUILayout.HelpBox(Ant.ActiveSensingStatus, MessageType.None);
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("FOOD TRAIL DETECTION", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(Ant.FoodTrailDetectionStatus, MessageType.None);

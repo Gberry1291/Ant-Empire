@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Rigidbody2D))]
-public class AntMovement : MonoBehaviour
+public partial class AntMovement : MonoBehaviour
 {
     [Header("Movement")]
     public float speed = 2f;
@@ -826,6 +826,11 @@ public class AntMovement : MonoBehaviour
 
     void OnDrawGizmosSelected()
     {
+        if (showActiveSniffRadius)
+        {
+            Gizmos.color = new Color(.7f, .4f, 1f, .5f);
+            Gizmos.DrawWireSphere(Application.isPlaying ? (Vector3)Position : transform.position, activeSensorySniffRadius);
+        }
         if (showVisionRadius)
         {
             Gizmos.color = new Color(.3f, .8f, 1f, .7f);
@@ -1164,7 +1169,8 @@ public class AntMovement : MonoBehaviour
             currentState == AntState.Resting || currentState == AntState.ShouldBeHome)) EndBorder("Behavior paused or completed");
 
         UpdateVision();
-        if (!TryNavigateVisually()) switch (currentState)
+        UpdateActiveSniff();
+        if (!TryNavigateVisually() && !TryInvestigateScent()) switch (currentState)
         {
             case AntState.Exploring: Explore(); break;
             case AntState.SearchingForUnexplored: SearchForUnexplored(); break;
@@ -1236,6 +1242,8 @@ public class AntMovement : MonoBehaviour
 
     void OnDisable()
     {
+        investigationActive = false;
+        activeSniffTimer = 0f;
         ClearVisualContact(false);
         visionCheckTimer = 0f;
         ClearFoodTrailDetection();
@@ -1781,6 +1789,8 @@ public class AntMovement : MonoBehaviour
         if (currentState == AntState.FollowingScent) return;
         unexploredSearchTimer += Time.deltaTime;
         if (unexploredSearchTimer < currentSniffDuration) return;
+        TryStartActiveSniff();
+        if (investigationActive) return;
         ChooseFrontierDirection();
         if (!worthwhileFrontier)
         {
@@ -2404,6 +2414,7 @@ public class AntMovement : MonoBehaviour
     Vector2 BorderGoal(bool requireScentGradient = false)
     {
         if (visualNavigationActive && VisualTargetValid) return (visibleTargetPoint - Position).normalized;
+        if (investigationActive) return investigationDirection;
         if (currentState == AntState.FollowingFoodTrail) return trailHeading;
         if (currentState == AntState.ReturningToNest) return homeVector.normalized;
         if (currentState == AntState.ReturningToFood) return (rememberedFoodDestination + homeVector).normalized;
@@ -2427,6 +2438,7 @@ public class AntMovement : MonoBehaviour
 
     void FailBorder(string reason)
     {
+        if (investigationActive) StopScentInvestigation(true);
         failedBorderPosition = borderStartPosition;
         failedBorderSide = borderSide;
         failedBorderUntil = Time.time + Mathf.Max(.1f, failedDetourMemorySeconds);
@@ -2497,6 +2509,13 @@ public class AntMovement : MonoBehaviour
             return;
         }
 
+        if (investigationActive && goalClear && borderDistance >= Mathf.Max(.25f, physicalRadius * 2f) &&
+            borderClearTime >= Mathf.Max(.05f, borderExitConfirmation))
+        {
+            EndBorder("Investigation route clear");
+            ExecuteBorderStep(investigationDirection, step);
+            return;
+        }
         float sense = Mathf.Max(obstacleDetectionDistance, borderClearance + physicalRadius);
         RaycastHit2D surface = default;
         float nearest = float.PositiveInfinity;

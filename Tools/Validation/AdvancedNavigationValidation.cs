@@ -1,0 +1,69 @@
+using System;
+using System.Reflection;
+using UnityEditor;
+using UnityEngine;
+
+[InitializeOnLoad]
+public static class AdvancedNavigationValidation
+{
+    const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
+    static AdvancedNavigationValidation(){EditorApplication.update+=Tick;}
+    public static void RunSensing(){SessionState.SetString("AdvancedNavigationPhase","52");EditorApplication.EnterPlaymode();}
+    static void Set(object target,string key,object value)=>target.GetType().GetField(key,Flags).SetValue(target,value);
+    static object Get(object target,string key)=>target.GetType().GetField(key,Flags).GetValue(target);
+    static object Call(object target,string key,params object[] args)=>target.GetType().GetMethod(key,Flags).Invoke(target,args);
+    static void Require(bool valid,string message){if(!valid)throw new Exception(message);}
+    static Vector2 Pos(AntMovement ant)=>ant.GetComponent<Rigidbody2D>().position;
+    static void State(AntMovement ant,string mode)=>Set(ant,"currentState",Enum.Parse(Get(ant,"currentState").GetType(),mode));
+    static PheromoneGrid Grid(){var obj=new GameObject("AdvancedTestGrid");obj.transform.position=new Vector2(-30,-30);var grid=obj.AddComponent<PheromoneGrid>();grid.foodTrailEvaporationRate=0;return grid;}
+    static AntMovement Ant(PheromoneGrid grid,Vector2 position,Vector2 direction,string mode="Exploring")
+    {
+        var ant=new GameObject("AdvancedTestAnt").AddComponent<AntMovement>();ant.enabled=false;ant.gameObject.layer=3;
+        ant.GetComponent<Rigidbody2D>().position=position;State(ant,mode);Set(ant,"pheromoneGrid",grid);
+        Set(ant,"generalDirection",direction);Set(ant,"currentDirection",direction);Set(ant,"homeVector",-position);
+        Set(ant,"visionRadius",0f);Set(ant,"maxDirectionErrorDegrees",0f);Set(ant,"maxDistanceErrorFraction",0f);Set(ant,"logFoodTrailDetection",false);return ant;
+    }
+    static FoodScent Food(Vector2 point,float radius=2)
+    {
+        var obj=new GameObject("AdvancedTestFood");obj.transform.position=point;obj.AddComponent<FoodSource>();var scent=obj.AddComponent<FoodScent>();scent.scentRadius=radius;return scent;
+    }
+    static GameObject Wall(Vector2 point,Vector2 size){var obj=new GameObject("AdvancedTestWall");obj.layer=6;obj.transform.position=point;obj.AddComponent<BoxCollider2D>().size=size;return obj;}
+    static void Step(AntMovement ant){Call(ant,"FixedUpdate");Physics2D.SyncTransforms();}
+    static void Clear(){foreach(var obj in UnityEngine.Object.FindObjectsByType<GameObject>())if(obj.name.StartsWith("AdvancedTest"))UnityEngine.Object.DestroyImmediate(obj);Physics2D.SyncTransforms();}
+    static void Tick()
+    {
+        string phase=SessionState.GetString("AdvancedNavigationPhase","");if(!Application.isPlaying||phase=="")return;
+        SessionState.SetString("AdvancedNavigationPhase","");
+        try {if(phase=="52")Sensing();EditorApplication.Exit(0);}catch(Exception error){Debug.LogException(error);EditorApplication.Exit(1);}
+    }
+    static void Sensing()
+    {
+        var grid=Grid();var ant=Ant(grid,Vector2.zero,Vector2.right);var food=Food(new Vector2(5.5f,0));Physics2D.SyncTransforms();
+        Require(food.GetScentStrength(Pos(ant))==0,"Not outside passive scent");Call(ant,"TryStartActiveSniff");
+        Require((bool)Get(ant,"investigationActive")&&((Vector2)Get(ant,"investigationDirection")).x>.9f,"Extended food samples failed");
+        for(int i=0;i<200&&Get(ant,"currentState").ToString()!="FollowingScent";i++){Step(ant);Require(Vector2.Distance((Vector2)Get(ant,"homeVector"),-Pos(ant))<.001f,"Investigation fabricated PI");}
+        Require(Get(ant,"currentState").ToString()=="FollowingScent"&&!(bool)Get(ant,"investigationActive"),"No passive handoff");
+        food.gameObject.AddComponent<CircleCollider2D>().isTrigger=true;Set(ant,"visionRadius",1.25f);
+        bool saw=false;for(int i=0;i<200;i++){Step(ant);saw|=(bool)Get(ant,"visualNavigationActive");if(saw)break;}
+        Require(saw,"Investigation did not ultimately hand off to vision");Debug.Log("PHASE52 CHECK PASS: extended food samples -> committed investigation -> passive scent -> vision, actual PI");Clear();
+
+        grid=Grid();ant=Ant(grid,Vector2.zero,Vector2.right);Food(new Vector2(5.5f,0));Wall(new Vector2(2,0),new Vector2(.2f,20));Physics2D.SyncTransforms();Call(ant,"TryStartActiveSniff");
+        Require(!(bool)Get(ant,"investigationActive"),"Active sniff obtained occluded sample direction through wall");Debug.Log("PHASE52 CHECK PASS: obstructed scent samples rejected");Clear();
+
+        grid=Grid();ant=Ant(grid,new Vector2(3.5f,0),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);
+        var nestObj=new GameObject("AdvancedTestNest");var nest=nestObj.AddComponent<NestScent>();nest.scentRadius=2;Set(ant,"nestScent",nest);Food(new Vector2(3.6f,0));
+        Call(ant,"TryStartActiveSniff");Require((bool)Get(ant,"investigationActive")&&Get(ant,"investigationChannel").ToString()=="Nest","Loaded return chose irrelevant food");
+        for(int i=0;i<200&&Get(ant,"currentState").ToString()!="FollowingNestScent";i++)Step(ant);
+        Require(Get(ant,"currentState").ToString()=="FollowingNestScent"&&ant.CarriedFoodAmount==1,"Nest investigation handoff lost delivery");Debug.Log("PHASE52 CHECK PASS: task-relevant loaded nest investigation and passive homing handoff");Clear();
+
+        grid=Grid();for(int x=4;x<15;x++)grid.AddFoodTrailPheromone(new Vector2(x+.5f,.5f),.6f);ant=Ant(grid,new Vector2(0,.5f),Vector2.right);
+        Call(ant,"TryStartActiveSniff");Require((bool)Get(ant,"investigationActive")&&Get(ant,"investigationChannel").ToString()=="Trail","Extended trail trace missed");
+        for(int i=0;i<200&&Get(ant,"currentState").ToString()!="FollowingFoodTrail";i++)Step(ant);
+        Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail","Extended trail failed existing follower handoff");Debug.Log("PHASE52 CHECK PASS: extended trail investigation joins local trail behavior");Clear();
+
+        grid=Grid();ant=Ant(grid,Vector2.zero,Vector2.right);food=Food(new Vector2(5.5f,0));Call(ant,"TryStartActiveSniff");UnityEngine.Object.DestroyImmediate(food.gameObject);
+        for(int i=0;i<400&&(bool)Get(ant,"investigationActive");i++)Step(ant);
+        Require(!(bool)Get(ant,"investigationActive")&&(float)Get(ant,"activeSniffTimer")>0,"Investigation never expired/cooled down");
+        State(ant,"Resting");Set(ant,"activeSniffTimer",0f);Call(ant,"TryStartActiveSniff");Require(!(bool)Get(ant,"investigationActive"),"Unrelated task sniffed");Debug.Log("PHASE52 CHECK PASS: bounded failure, retry cooldown and unrelated-task exclusion");Clear();
+    }
+}
