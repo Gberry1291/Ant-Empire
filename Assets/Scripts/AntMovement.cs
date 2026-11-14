@@ -64,7 +64,7 @@ public partial class AntMovement : MonoBehaviour
         get
         {
             if (currentState == AntState.ReturningToNest || currentState == AntState.FollowingNestScent ||
-                currentState == AntState.ShouldBeHome) return VisualTargetKind.Nest;
+                currentState == AntState.ShouldBeHome || currentState == AntState.FollowingFoodTrail && trailReturningHome) return VisualTargetKind.Nest;
             if (carriedFoodAmount <= 0f && Time.time >= foodApproachSuppressedUntil &&
                 (currentState == AntState.Exploring || currentState == AntState.SearchingForUnexplored ||
                  currentState == AntState.PersistentSearch || currentState == AntState.FollowingScent ||
@@ -571,7 +571,7 @@ public partial class AntMovement : MonoBehaviour
     public Vector2 DetectedFoodTrailDirection => detectedFoodTrailDirection;
     public string FoodTrailDetectionStatus => $"Eligible: {CanDetectFoodTrails}\nNearby trail: {foodTrailNearby}\nStrongest concentration: {strongestDetectedFoodTrail:F3}\nLocal direction: {detectedFoodTrailDirection.ToString("F2")}";
 
-    private bool CanDetectFoodTrails => carriedFoodAmount <= 0f &&
+    private bool CanDetectFoodTrails => carriedFoodAmount > 0f && IsHomeSeeking || carriedFoodAmount <= 0f &&
         (currentState == AntState.Exploring || currentState == AntState.SearchingForUnexplored ||
          currentState == AntState.PersistentSearch || currentState == AntState.FollowingScent ||
          currentState == AntState.ReturningToFood || currentState == AntState.FollowingFoodTrail);
@@ -586,7 +586,7 @@ public partial class AntMovement : MonoBehaviour
 
     void UpdateFoodTrailDetection()
     {
-        // Detection remains passive for scent targets and remembered-food tasks.
+        // Task-relevant trail sensing; vision still has first priority.
         if (!CanDetectFoodTrails || pheromoneGrid == null)
         { ClearFoodTrailDetection(); return; }
         foodTrailDetectionTimer -= Time.deltaTime;
@@ -615,8 +615,9 @@ public partial class AntMovement : MonoBehaviour
     private FoodTrailPhase trailPhase;
     private Vector2 trailHeading, trailLoopStart, trailLoopHeading, failedTrailPosition;
     private float trailSteeringTimer, trailRecoveryElapsed, trailTravelDistance, failedTrailUntil;
-    private bool trailJoined, trailBorderRouteValid, trailLeftLoopStart;
-    public string FoodTrailFollowingStatus => $"Stage: {trailPhase}\nCommitted direction: {trailHeading.ToString("F2")}\nTravel: {trailTravelDistance:F1}    Recovery: {trailRecoveryElapsed:F1}s";
+    private bool trailJoined, trailBorderRouteValid, trailLeftLoopStart, trailReturningHome;
+    private AntState trailResumeState;
+    public string FoodTrailFollowingStatus => $"Route: {(trailReturningHome ? "Inbound" : "Outbound")}    Stage: {trailPhase}\nCommitted direction: {trailHeading.ToString("F2")}\nTravel: {trailTravelDistance:F1}    Recovery: {trailRecoveryElapsed:F1}s";
 
     void LogFoodTrailTransition(string message)
     {
@@ -627,11 +628,18 @@ public partial class AntMovement : MonoBehaviour
 
     void TryBeginFoodTrailFollowing()
     {
-        if (visualTargetKind != VisualTargetKind.None || carriedFoodAmount > 0f ||
-            (currentState != AntState.Exploring && currentState != AntState.SearchingForUnexplored &&
-             currentState != AntState.PersistentSearch)) return;
+        bool inbound = carriedFoodAmount > 0f && IsHomeSeeking;
+        if (pheromoneGrid == null || visualTargetKind != VisualTargetKind.None || currentState == AntState.FollowingFoodTrail ||
+            (!inbound && (carriedFoodAmount > 0f || !IsFoodSearching))) return;
+        // Existing scent/memory tasks only yield to an established local ribbon.
+        bool needsEstablishedRoute = inbound || currentState == AntState.FollowingScent || currentState == AntState.ReturningToFood;
+        bool oldPolarity = trailReturningHome;
+        trailReturningHome = inbound;
+        if (needsEstablishedRoute && !TrySelectFoodTrailDirection(true, out _))
+        { trailReturningHome = oldPolarity; return; }
         float retryRadius = Mathf.Max(foodTrailDetectionRadius, TrailSampleDistance * 2f);
         if (Time.time < failedTrailUntil && Vector2.Distance(Position, failedTrailPosition) <= retryRadius) return;
+        trailResumeState = currentState;
         currentState = AntState.FollowingFoodTrail;
         trailPhase = FoodTrailPhase.Approaching;
         trailHeading = detectedFoodTrailDirection.sqrMagnitude > .001f ? detectedFoodTrailDirection : currentDirection;
@@ -647,7 +655,7 @@ public partial class AntMovement : MonoBehaviour
         float best = float.NegativeInfinity;
         float distance = TrailSampleDistance;
         Vector2 outward = homeVector.sqrMagnitude > homeVectorExhaustionThreshold * homeVectorExhaustionThreshold
-            ? -homeVector.normalized : currentDirection.normalized;
+            ? homeVector.normalized * (trailReturningHome ? 1f : -1f) : currentDirection.normalized;
         if (outward.sqrMagnitude < .001f) outward = Vector2.up;
         float homeWeight = initial ? foodTrailInitialHomeInfluence : Mathf.Lerp(foodTrailInitialHomeInfluence,
             foodTrailHomeInfluence, Mathf.Clamp01(trailTravelDistance / (distance * 3f)));
@@ -677,7 +685,9 @@ public partial class AntMovement : MonoBehaviour
             Vector2 origin = pheromoneGrid.transform.position;
             Vector2 cell = (target - origin) / pheromoneGrid.cellSize;
             Vector2 center = origin + new Vector2(Mathf.Floor(cell.x) + .5f, Mathf.Floor(cell.y) + .5f) * pheromoneGrid.cellSize;
-            selected = (Vector2.Lerp(target, center, .35f) - Position).normalized;
+            Vector2 lateral = center - target;
+            lateral -= direction * Vector2.Dot(lateral, direction);
+            selected = (direction * distance + Vector2.ClampMagnitude(lateral * .35f, distance * .2f)).normalized;
         }
         return selected.sqrMagnitude > .001f;
     }
@@ -707,27 +717,45 @@ public partial class AntMovement : MonoBehaviour
         if (isFollowingBorder) EndBorder("Food trail abandoned");
         trailPhase = FoodTrailPhase.None;
         trailBorderRouteValid = false;
-        ResumeExploration();
-        if (trailHeading.sqrMagnitude > .001f) generalDirection = trailHeading;
+        if (trailReturningHome)
+        {
+            currentState = AntState.ReturningToNest;
+            nestScentCheckTimer = 0f;
+            CheckForNestScent();
+        }
+        else
+        {
+            currentState = trailResumeState == AntState.ReturningToFood ? AntState.ReturningToFood : AntState.Exploring;
+            CheckForFoodScent();
+            if (currentState == AntState.Exploring) ResumeExploration();
+            if (trailHeading.sqrMagnitude > .001f)
+                generalDirection = currentState == AntState.FollowingScent ? (Vector2)transform.InverseTransformDirection(trailHeading) : trailHeading;
+        }
+        scentCheckTimer = 0f;
         boundaryTurning = sniffingAtBoundary = committedAfterSniff = false;
-        LogFoodTrailTransition("Food trail abandoned - resuming exploration (" + reason + ")");
+        LogFoodTrailTransition("Food trail abandoned - fallback " + currentState + " (" + reason + ")");
     }
 
     void FollowFoodTrail()
     {
-        if (carriedFoodAmount > 0f) { currentState = AntState.ReturningToNest; return; }
+        if (trailReturningHome && carriedFoodAmount <= 0f) { AbandonFoodTrail("Load lost"); return; }
+        if (!trailReturningHome && carriedFoodAmount > 0f) { currentState = AntState.ReturningToNest; return; }
+        if (trailReturningHome && CheckNestArrival()) return;
         if (pheromoneGrid == null || pheromoneGrid.cellSize <= 0f) { AbandonFoodTrail("Grid unavailable"); return; }
         trailSteeringTimer -= Time.deltaTime;
         if (trailSteeringTimer <= 0f)
         {
             trailSteeringTimer = Mathf.Max(.05f, foodTrailDetectionInterval);
-            CheckForFoodScent();
-            if (currentState == AntState.FollowingScent)
+            // Keep local scent awareness without running scent steering or state changes.
+            if (!trailReturningHome)
             {
-                generalDirection = transform.InverseTransformDirection(currentDirection);
-                trailPhase = FoodTrailPhase.None;
-                LogFoodTrailTransition("Food scent detected - leaving trail");
-                return;
+                var sources = FoodScent.ActiveSources;
+                float strongest = 0f;
+                for (int i = 0; i < sources.Count; i++)
+                {
+                    float strength = sources[i].GetScentStrength(Position);
+                    if (strength > strongest) { strongest = strength; trackedFoodScent = sources[i]; }
+                }
             }
             bool localTrail = pheromoneGrid.TrySenseFoodTrail(Position, foodTrailDetectionRadius,
                 foodTrailDetectionThreshold, out _, out Vector2 nearbyDirection);
@@ -768,6 +796,7 @@ public partial class AntMovement : MonoBehaviour
         SteerTowards(trailHeading);
         MoveWithObstacles(currentDirection);
         if (trailJoined) trailTravelDistance += Vector2.Distance(before, Position);
+        if (trailReturningHome && CheckNestArrival()) return;
         if (currentState != AntState.FollowingFoodTrail || !trailJoined || isFollowingBorder) return;
         float loopRadius = Mathf.Max(.5f, pheromoneGrid.cellSize);
         float displacement = Vector2.Distance(Position, trailLoopStart);
@@ -785,7 +814,8 @@ public partial class AntMovement : MonoBehaviour
         // Use the movement's starting behavior so the final nest-arrival segment
         // is recorded before EnterNest deposits the load. Border mode is orthogonal.
         bool loadedReturn = carriedFoodAmount > 0f &&
-            (movementState == AntState.ReturningToNest || movementState == AntState.FollowingNestScent);
+            (movementState == AntState.ReturningToNest || movementState == AntState.FollowingNestScent ||
+             movementState == AntState.FollowingFoodTrail && trailReturningHome);
         if (!loadedReturn || pheromoneGrid == null || pheromoneGrid.cellSize <= 0f)
         {
             foodTrailTripActive = false;

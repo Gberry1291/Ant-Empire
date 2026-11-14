@@ -9,6 +9,7 @@ public static class AdvancedNavigationValidation
     const BindingFlags Flags=BindingFlags.Instance|BindingFlags.NonPublic;
     static AdvancedNavigationValidation(){EditorApplication.update+=Tick;}
     public static void RunSensing(){SessionState.SetString("AdvancedNavigationPhase","52");EditorApplication.EnterPlaymode();}
+    public static void RunCommitment(){SessionState.SetString("AdvancedNavigationPhase","53");EditorApplication.EnterPlaymode();}
     static void Set(object target,string key,object value)=>target.GetType().GetField(key,Flags).SetValue(target,value);
     static object Get(object target,string key)=>target.GetType().GetField(key,Flags).GetValue(target);
     static object Call(object target,string key,params object[] args)=>target.GetType().GetMethod(key,Flags).Invoke(target,args);
@@ -34,7 +35,7 @@ public static class AdvancedNavigationValidation
     {
         string phase=SessionState.GetString("AdvancedNavigationPhase","");if(!Application.isPlaying||phase=="")return;
         SessionState.SetString("AdvancedNavigationPhase","");
-        try {if(phase=="52")Sensing();EditorApplication.Exit(0);}catch(Exception error){Debug.LogException(error);EditorApplication.Exit(1);}
+        try {if(phase=="52")Sensing();else if(phase=="53")Commitment();EditorApplication.Exit(0);}catch(Exception error){Debug.LogException(error);EditorApplication.Exit(1);}
     }
     static void Sensing()
     {
@@ -66,4 +67,34 @@ public static class AdvancedNavigationValidation
         Require(!(bool)Get(ant,"investigationActive")&&(float)Get(ant,"activeSniffTimer")>0,"Investigation never expired/cooled down");
         State(ant,"Resting");Set(ant,"activeSniffTimer",0f);Call(ant,"TryStartActiveSniff");Require(!(bool)Get(ant,"investigationActive"),"Unrelated task sniffed");Debug.Log("PHASE52 CHECK PASS: bounded failure, retry cooldown and unrelated-task exclusion");Clear();
     }
+    static void Commitment()
+    {
+        var grid=Grid();for(int x=0;x<25;x++)grid.AddFoodTrailPheromone(new Vector2(x+.5f,.5f),.6f);
+        var ant=Ant(grid,new Vector2(4.5f,.5f),Vector2.right);var food=Food(new Vector2(12,.5f),20);
+        Call(ant,"UpdateFoodTrailDetection");for(int i=0;i<160;i++)Step(ant);
+        Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail"&&Pos(ant).x>8,"Food scent interrupted viable trail");
+        Require(Get(ant,"trackedFoodScent")==food,"Lost fallback scent awareness");
+        Call(ant,"AbandonFoodTrail","validation loss");Require(Get(ant,"currentState").ToString()=="FollowingScent","No relevant scent fallback");
+        Debug.Log("PHASE53 CHECK PASS: viable trail over scent, local scent awareness, scent fallback");Clear();
+
+        grid=Grid();for(int x=0;x<25;x++)grid.AddFoodTrailPheromone(new Vector2(x+.5f,.5f),.2f);
+        ant=Ant(grid,new Vector2(14.5f,.5f),Vector2.right,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Set(ant,"nestPosition",new Vector2(.5f,.5f));Set(ant,"homeVector",new Vector2(-14,0));
+        Call(ant,"UpdateFoodTrailDetection");Require((bool)Get(ant,"trailReturningHome")&&Get(ant,"currentState").ToString()=="FollowingFoodTrail","Loaded ant did not join inbound");
+        float before=grid.GetFoodTrailStrength(new Vector2(12.5f,.5f));
+        for(int i=0;i<250;i++)Step(ant);
+        Require(Pos(ant).x<11&&ant.CarriedFoodAmount==1,"Inbound polarity/load lost: "+Pos(ant));
+        Require(grid.GetFoodTrailStrength(new Vector2(12.5f,.5f))>before,"Inbound trail not reinforced");
+        Require(Vector2.Distance((Vector2)Get(ant,"homeVector"),new Vector2(.5f,.5f)-Pos(ant))<.001f,"Inbound fabricated PI");
+        var nestObj=new GameObject("AdvancedTestNest");var nest=nestObj.AddComponent<NestScent>();nest.scentRadius=30;Set(ant,"nestScent",nest);
+        Set(ant,"trailSteeringTimer",0f);Step(ant);Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail","Nest scent interrupted viable trail");
+        Set(ant,"visionRadius",20f);Step(ant);Require((bool)Get(ant,"visualNavigationActive")&&Get(ant,"visualTargetKind").ToString()=="Nest","Inbound vision lost nest relevance");
+        Set(ant,"visionRadius",0f);Call(ant,"AbandonFoodTrail","validation loss");Require(Get(ant,"currentState").ToString()=="FollowingNestScent"&&ant.CarriedFoodAmount==1,"Inbound lost homing fallback");
+        Debug.Log("PHASE53 CHECK PASS: loaded inbound polarity, reinforcement, PI, commitment over nest scent, nest vision and homing fallback");Clear();
+
+        grid=Grid();ant=Ant(grid,new Vector2(8,0),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"UpdateFoodTrailDetection");
+        Require(Get(ant,"currentState").ToString()=="ReturningToNest","Homing without a trail changed");
+        Debug.Log("PHASE53 CHECK PASS: ordinary loaded homing preserved without a trail");Clear();
+    }
+
 }
+

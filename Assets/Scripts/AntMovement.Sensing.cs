@@ -17,7 +17,7 @@ public partial class AntMovement
     private float activeSniffTimer, investigationElapsed, investigationTravel, failedInvestigationUntil;
     public string ActiveSensingStatus => $"Active investigation: {investigationActive}\nChannel: {investigationChannel}    Distance: {investigationTravel:F1}";
 
-    bool IsHomeSeeking => currentState == AntState.ReturningToNest || currentState == AntState.FollowingNestScent || currentState == AntState.ShouldBeHome;
+    bool IsHomeSeeking => currentState == AntState.ReturningToNest || currentState == AntState.FollowingNestScent || currentState == AntState.ShouldBeHome || currentState == AntState.FollowingFoodTrail && trailReturningHome;
     bool IsFoodSearching => carriedFoodAmount <= 0f && (currentState == AntState.Exploring ||
         currentState == AntState.SearchingForUnexplored || currentState == AntState.PersistentSearch ||
         currentState == AntState.ReturningToFood || currentState == AntState.FollowingScent);
@@ -34,7 +34,7 @@ public partial class AntMovement
 
     void TryStartActiveSniff()
     {
-        if (activeSniffTimer > 0f || investigationActive || visualTargetKind != VisualTargetKind.None ||
+        if (currentState == AntState.FollowingFoodTrail || activeSniffTimer > 0f || investigationActive || visualTargetKind != VisualTargetKind.None ||
             (!IsHomeSeeking && !IsFoodSearching)) return;
         activeSniffTimer = Mathf.Max(.1f, activeSniffInterval);
         bool home = IsHomeSeeking;
