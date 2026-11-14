@@ -494,69 +494,6 @@ public partial class AntMovement : MonoBehaviour
         return MovementEndpointAllowed(Position + direction * travel) ? travel : 0f;
     }
 
-    void CommitAntAwareMovement(Vector2 heading, float step)
-    {
-        antMovementAdjusted = antMovementBlocked = false;
-        float ownRadius = AntFootprintRadius();
-        if (!GatherNearbyAnts(step, ownRadius))
-        { antMovementAdjusted = antMovementBlocked = true; return; }
-        Vector2 separation = Vector2.zero;
-        float urgency = 0f;
-        for (int i = 0; i < nearbyAntCount; i++)
-        {
-            Vector2 delta = Position - nearbyAntPositions[i];
-            float distance = delta.magnitude;
-            float combined = ownRadius + nearbyAntRadii[i] + Mathf.Max(.001f, antSeparationClearance);
-            float gap = distance - combined;
-            if (gap > Mathf.Max(.05f, antDetectionRadius)) continue;
-            Vector2 away = distance > .0001f ? delta / distance : CoincidentAntSeparation(nearbyAntOwners[i]);
-            // Include stationary ants, close neighbors to the side, and overlaps behind.
-            float ahead = Vector2.Dot(-away, heading);
-            if (ahead < -.25f && gap > 0f) continue;
-            float weight = Mathf.Clamp01(1f - Mathf.Max(0f, gap) / Mathf.Max(.05f, antDetectionRadius));
-            weight *= weight;
-            separation += away * weight;
-            urgency = Mathf.Max(urgency, weight);
-        }
-        Vector2 chosen = heading;
-        if (urgency > 0f)
-        {
-            // Keep right relative to travel: head-on ants choose opposite world sides.
-            Vector2 right = new Vector2(heading.y, -heading.x);
-            Vector2 adjusted = heading + separation * Mathf.Max(0f, antAvoidanceStrength) + right * urgency;
-            if (adjusted.sqrMagnitude > .001f)
-                chosen = ((Vector2)Vector3.RotateTowards(currentDirection, adjusted.normalized,
-                    explorationTurnSpeed * Mathf.Deg2Rad * Time.deltaTime, 0f)).normalized;
-            antMovementAdjusted = true;
-        }
-        float travel = SafeLocalTravel(chosen, step, ownRadius);
-        if (travel < step * .9f && nearbyAntCount > 0)
-        {
-            // A short fixed fan supplies a sidestep/retreat when smooth steering
-            // is too late. All candidates respect solids, grid and peer footprints.
-            float best = travel / Mathf.Max(.001f, step) + .2f * Vector2.Dot(chosen, heading);
-            for (int i = 0; i < 8; i++)
-            {
-                float angle = (i / 2 + 1) * 35f * (i % 2 == 0 ? -1f : 1f);
-                Vector2 candidate = Quaternion.Euler(0, 0, angle) * heading;
-                float candidateTravel = SafeLocalTravel(candidate, step, ownRadius);
-                if (candidateTravel <= .00001f) continue;
-                float score = candidateTravel / Mathf.Max(.001f, step) + .2f * Vector2.Dot(candidate, heading) + (i % 2 == 0 ? .02f : 0f);
-                if (score > best) { best = score; chosen = candidate; travel = candidateTravel; }
-            }
-            antMovementAdjusted = true;
-        }
-        // Certify again immediately before the sole position commit. No ant can
-        // create a permanent obstacle encounter or change the underlying goal here.
-        travel = SafeLocalTravel(chosen, travel, ownRadius);
-        if (travel <= .00001f)
-        { antMovementBlocked = nearbyAntCount > 0; return; }
-        Vector2 destination = Position + chosen * travel;
-        TrackNavigationDiagnosticTravel(Position, destination);
-        movementBody.position = destination;
-        executedMovement = currentDirection = chosen;
-    }
-
     [Header("Food Trail Detection")]
     [SerializeField, Min(0f)] private float foodTrailDetectionRadius = 1.5f;
     [SerializeField, Min(0f)] private float foodTrailDetectionThreshold = .05f;
@@ -640,6 +577,7 @@ public partial class AntMovement : MonoBehaviour
         float retryRadius = Mathf.Max(foodTrailDetectionRadius, TrailSampleDistance * 2f);
         if (Time.time < failedTrailUntil && Vector2.Distance(Position, failedTrailPosition) <= retryRadius) return;
         trailResumeState = currentState;
+        StopScentInvestigation(false); // An established route outranks extended investigation.
         currentState = AntState.FollowingFoodTrail;
         trailPhase = FoodTrailPhase.Approaching;
         trailHeading = detectedFoodTrailDirection.sqrMagnitude > .001f ? detectedFoodTrailDirection : currentDirection;
@@ -687,7 +625,7 @@ public partial class AntMovement : MonoBehaviour
             Vector2 center = origin + new Vector2(Mathf.Floor(cell.x) + .5f, Mathf.Floor(cell.y) + .5f) * pheromoneGrid.cellSize;
             Vector2 lateral = center - target;
             lateral -= direction * Vector2.Dot(lateral, direction);
-            selected = (direction * distance + Vector2.ClampMagnitude(lateral * .35f, distance * .2f)).normalized;
+            selected = (direction * distance + Vector2.ClampMagnitude(lateral * (trafficPassing ? .05f : .35f), distance * .2f)).normalized;
         }
         return selected.sqrMagnitude > .001f;
     }
@@ -856,6 +794,7 @@ public partial class AntMovement : MonoBehaviour
 
     void OnDrawGizmosSelected()
     {
+        DrawTrafficDebug();
         if (showActiveSniffRadius)
         {
             Gizmos.color = new Color(.7f, .4f, 1f, .5f);
@@ -1198,6 +1137,7 @@ public partial class AntMovement : MonoBehaviour
         if (isFollowingBorder && (currentState == AntState.Collecting || currentState == AntState.AtNest ||
             currentState == AntState.Resting || currentState == AntState.ShouldBeHome)) EndBorder("Behavior paused or completed");
 
+        ValidateTrafficTask();
         UpdateVision();
         UpdateActiveSniff();
         if (!TryNavigateVisually() && !TryInvestigateScent()) switch (currentState)
@@ -1273,6 +1213,7 @@ public partial class AntMovement : MonoBehaviour
     void OnDisable()
     {
         investigationActive = false;
+        ClearTrafficManeuver("Disabled");
         activeSniffTimer = 0f;
         ClearVisualContact(false);
         visionCheckTimer = 0f;
@@ -1658,7 +1599,7 @@ public partial class AntMovement : MonoBehaviour
     }
     void OnTriggerEnter2D(Collider2D other)
     {
-        if (currentState == AntState.Collecting || currentState == AntState.ReturningToNest ||
+        if (carriedFoodAmount > 0f || currentState == AntState.Collecting || currentState == AntState.ReturningToNest ||
             currentState == AntState.AtNest || currentState == AntState.Resting || currentState == AntState.ShouldBeHome ||
             currentState == AntState.FollowingNestScent)
             return;
@@ -2546,7 +2487,8 @@ public partial class AntMovement : MonoBehaviour
             ExecuteBorderStep(investigationDirection, step);
             return;
         }
-        float sense = Mathf.Max(obstacleDetectionDistance, borderClearance + physicalRadius);
+        float preferredClearance = PreferredBorderTrafficClearance();
+        float sense = Mathf.Max(obstacleDetectionDistance, preferredClearance + physicalRadius + .2f);
         RaycastHit2D surface = default;
         float nearest = float.PositiveInfinity;
         // Side diagonals reacquire convex corners and rounded ends locally.
@@ -2557,7 +2499,7 @@ public partial class AntMovement : MonoBehaviour
             if (hit.collider != null && hit.distance < nearest)
             { nearest = hit.distance; surface = hit; }
         }
-        float forwardFree = SenseObstacle(borderHeading, Mathf.Max(step, physicalRadius + borderClearance), out var front);
+        float forwardFree = SenseObstacle(borderHeading, Mathf.Max(step, physicalRadius + preferredClearance), out var front);
         if (front.collider != null && forwardFree < step + obstacleClearance) surface = front;
         Vector2 intended;
         if (surface.collider != null)
@@ -2568,14 +2510,14 @@ public partial class AntMovement : MonoBehaviour
             float gap = Vector2.Dot(Position - surface.point, borderNormal) - physicalRadius;
             // Entry sensing may start well away from the wall. Anchor once at
             // the acquired boundary so the initial approach cannot hide a circuit.
-            if (borderAnchorPending && gap <= borderClearance + .15f && borderDistance >= physicalRadius)
+            if (borderAnchorPending && gap <= preferredClearance + .15f && borderDistance >= physicalRadius)
             {
                 borderAnchorPending = false;
                 borderStartPosition = Position;
                 borderStartDirection = borderHeading;
                 borderLeftStart = false;
             }
-            float correction = Mathf.Clamp((borderClearance - gap) * borderCorrectionStrength, -.65f, .65f);
+            float correction = Mathf.Clamp((preferredClearance - gap) * borderCorrectionStrength, -.65f, .65f);
             intended = (tangent + borderNormal * correction).normalized;
         }
         else
