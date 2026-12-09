@@ -47,6 +47,7 @@ public sealed class AntMovementEditor : Editor
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("NAVIGATION STATUS", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(Ant.NavigationStatus, MessageType.None);
+        if (Ant.TryGetComponent<AntExcavation>(out var excavation)) EditorGUILayout.HelpBox(excavation.ExcavationDiagnosticStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.VisualNavigationStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.ActiveSensingStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.TrafficStatus, MessageType.None);

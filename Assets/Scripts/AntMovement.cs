@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-[RequireComponent(typeof(Rigidbody2D))]
+[RequireComponent(typeof(Rigidbody2D), typeof(WorldLayerMember))]
 public partial class AntMovement : MonoBehaviour
 {
     [Header("Movement")]
@@ -59,12 +59,15 @@ public partial class AntMovement : MonoBehaviour
     private float visualStepLimit = float.PositiveInfinity;
     public string VisualNavigationStatus => $"Vision: {(visualTargetKind == VisualTargetKind.None ? "No relevant target" : visualTargetKind.ToString())}\nVisual navigation: {visualNavigationActive}\nVisible target: {(visualTarget != null ? visualTarget.name : "None")}";
 
+    Component NestVisualAnchor => nestStorage != null ? (Component)nestStorage : nestScent;
+
     VisualTargetKind RelevantVisualTarget
     {
         get
         {
             if (currentState == AntState.ReturningToNest || currentState == AntState.FollowingNestScent ||
-                currentState == AntState.ShouldBeHome || currentState == AntState.FollowingFoodTrail && trailReturningHome) return VisualTargetKind.Nest;
+                currentState == AntState.ShouldBeHome || currentState == AntState.FollowingFoodTrail && trailReturningHome ||
+                carriedFoodAmount > 0f && currentState != AntState.Collecting && currentState != AntState.AtNest && currentState != AntState.Resting) return VisualTargetKind.Nest;
             if (carriedFoodAmount <= 0f && Time.time >= foodApproachSuppressedUntil &&
                 (currentState == AntState.Exploring || currentState == AntState.SearchingForUnexplored ||
                  currentState == AntState.PersistentSearch || currentState == AntState.FollowingScent ||
@@ -98,10 +101,10 @@ public partial class AntMovement : MonoBehaviour
         // not a pre-vision baseline or a cached visible target position.
         if (currentState == AntState.FollowingScent || currentState == AntState.FollowingNestScent)
         {
-            generalDirection = transform.InverseTransformDirection(currentDirection);
+            if (!isFollowingBorder) generalDirection = transform.InverseTransformDirection(currentDirection);
             lastScentStrength = currentState == AntState.FollowingScent ? GetCurrentFoodScent() : GetNestScentStrength();
             scentCheckTimer = 0f;
-            if (reportLoss && currentState == AntState.FollowingScent && lastScentStrength <= 0f)
+            if (reportLoss && !isFollowingBorder && currentState == AntState.FollowingScent && lastScentStrength <= 0f)
                 ResumeExploration();
         }
         if (currentState == AntState.FollowingFoodTrail) trailSteeringTimer = 0f;
@@ -116,17 +119,22 @@ public partial class AntMovement : MonoBehaviour
         if (visualTargetKind != VisualTargetKind.None && visualTargetKind != relevant) ClearVisualContact(false);
         if (visualTargetKind != VisualTargetKind.None && !VisualTargetValid) ClearVisualContact(true);
         visionCheckTimer -= Time.deltaTime;
-        if (visionCheckTimer > 0f) return;
+        // A known nest inside visual range is one bounded LOS query, not a
+        // scene scan. Check it every moving tick so a short near-pass cannot
+        // fall between scheduled scans. This also revalidates held nest contact.
+        Component knownNest = NestVisualAnchor;
+        bool nearbyNest = relevant == VisualTargetKind.Nest && knownNest != null &&
+            ((Vector2)knownNest.transform.position - Position).sqrMagnitude <= visionRadius * visionRadius;
+        if (visionCheckTimer > 0f && !nearbyNest) return;
         visionCheckTimer = Mathf.Max(.02f, visionCheckInterval);
         if (visualTargetKind == relevant && visionSensor.TryObserve(visualTarget, visualTargetShape,
             Position, visionRadius, ObstacleFilter(), movementBody, out Vector2 retainedPoint))
         { visibleTargetPoint = retainedPoint; return; }
         if (visualTargetKind != VisualTargetKind.None) ClearVisualContact(true);
 
-        // Acquire slightly inside the advertised radius, retain to its full edge.
-        // This hysteresis avoids toggling on tiny boundary crossings without ever
-        // granting visibility beyond visionRadius.
-        float acquisitionRadius = visionRadius * .9f;
+        // Food keeps acquisition hysteresis. Returning ants acquire the nest at
+        // the full configured radius so a shallow pass cannot miss the entrance.
+        float acquisitionRadius = relevant == VisualTargetKind.Nest ? visionRadius : visionRadius * .9f;
         Component target = null;
         Collider2D targetShape = null;
         Vector2 targetPoint = Vector2.zero;
@@ -134,7 +142,7 @@ public partial class AntMovement : MonoBehaviour
         {
             // The existing nest object's anchor is its visible entrance. No scent
             // radius or assumed world coordinate is used as a visual target.
-            Component nest = nestStorage != null ? (Component)nestStorage : nestScent;
+            Component nest = knownNest;
             if (visionSensor.TryObserve(nest, null, Position, acquisitionRadius,
                 ObstacleFilter(), movementBody, out targetPoint)) target = nest;
         }
@@ -143,7 +151,7 @@ public partial class AntMovement : MonoBehaviour
             float bestDistance = float.PositiveInfinity;
             int antLayerIndex = LayerMask.NameToLayer("Ant");
             int candidateMask = antLayerIndex >= 0 ? ~(1 << antLayerIndex) : Physics2D.AllLayers;
-            int count = visionSensor.GatherCandidates(Position, acquisitionRadius, candidateMask);
+            int count = visionSensor.GatherCandidates(Position, acquisitionRadius, candidateMask, movementBody);
             for (int i = 0; i < count; i++)
             {
                 Collider2D shape = visionSensor.GetCandidate(i);
@@ -177,6 +185,14 @@ public partial class AntMovement : MonoBehaviour
         float distance = toTarget.magnitude;
         if (distance <= .00001f) return true; // Existing contact/arrival logic owns interaction.
         Vector2 direction = toTarget / distance;
+        if (TrafficOwnsSteering)
+        {
+            taskNavigationDirection = direction;
+            visualStepLimit = distance;
+            MoveWithObstacles(direction);
+            if (visualTargetKind == VisualTargetKind.Nest) CheckNestArrival();
+            return true;
+        }
         float requiredClearance = distance; // Visible border exits require the full body corridor.
         bool routeClear = ObstacleFreeDistance(direction, requiredClearance, out _) >= requiredClearance;
         if (isFollowingBorder)
@@ -269,8 +285,8 @@ public partial class AntMovement : MonoBehaviour
     float SenseObstacle(Vector2 direction, float distance, out RaycastHit2D nearest)
     {
         nearest = default;
-        int count = Physics2D.CircleCast(Position, Mathf.Max(.01f, physicalRadius), direction,
-            ObstacleFilter(), obstacleHits, distance + Mathf.Max(.001f, obstacleClearance));
+        int count = WorldContext.Physics(this).CircleCast(Position, Mathf.Max(.01f, physicalRadius), direction,
+            distance + Mathf.Max(.001f, obstacleClearance), ObstacleFilter(), obstacleHits);
         float free = distance;
         for (int i = 0; i < count; i++)
         {
@@ -287,7 +303,8 @@ public partial class AntMovement : MonoBehaviour
     bool MovementEndpointAllowed(Vector2 point)
     {
         if (pheromoneGrid != null && !pheromoneGrid.IsInsideGrid(point)) return false;
-        return currentState != AntState.Exploring && currentState != AntState.PersistentSearch ||
+        return excavationController != null && excavationController.ControlsMovement ||
+            currentState != AntState.Exploring && currentState != AntState.PersistentSearch ||
             IsExplorationStepAllowed(Position, point);
     }
 
@@ -297,10 +314,18 @@ public partial class AntMovement : MonoBehaviour
         executedMovement = Vector2.zero;
         if (desiredMovement.sqrMagnitude < .001f || speed <= 0f) return;
         float step = speed * Time.deltaTime;
+        if(excavationTravelActive&&!isFollowingBorder)step=Mathf.Min(step,Vector2.Distance(Position,excavationTravelGoal));
         if (visualNavigationActive && !isFollowingBorder) step = Mathf.Min(step, visualStepLimit);
+        if (TrafficOwnsSteering)
+        {
+            // Keep the detour state intact. The shared commit sweeps each traffic candidate.
+            CommitAntAwareMovement(isFollowingBorder ? borderHeading : desiredMovement, step);
+            return;
+        }
         if (currentState == AntState.FollowingFoodTrail && !isFollowingBorder && !visualNavigationActive)
             step *= Mathf.Lerp(.25f, 1f, Mathf.Clamp01(Vector2.Dot(currentDirection, trailHeading)));
         float sensing = Mathf.Max(step, obstacleDetectionDistance);
+        if(excavationTravelActive&&!isFollowingBorder)sensing=Mathf.Min(sensing,Mathf.Max(step,Vector2.Distance(Position,excavationTravelGoal)));
         float forwardFree = ObstacleFreeDistance(desiredMovement, sensing, out obstacleHitPoint);
         forwardBlocked = forwardFree < sensing;
         hasObstacleHit = forwardBlocked;
@@ -343,7 +368,7 @@ public partial class AntMovement : MonoBehaviour
             }
             if (selected.sqrMagnitude < .001f)
             {
-                if (Time.time >= nextObstacleFailure &&
+                if (Time.time >= nextObstacleFailure && !excavationTravelActive &&
                     (currentState == AntState.Exploring || currentState == AntState.PersistentSearch))
                 {
                     nextObstacleFailure = Time.time + Mathf.Max(.1f, obstacleFailureInterval);
@@ -397,7 +422,7 @@ public partial class AntMovement : MonoBehaviour
         if (mask == 0) mask = 1 << gameObject.layer;
         filter.SetLayerMask(mask);
         filter.useTriggers = true; // Existing ant contact circles are triggers.
-        int count = Physics2D.OverlapCircle(Position, Mathf.Max(antDetectionRadius, ownRadius) + step + ownRadius,
+        int count = WorldContext.Physics(this).OverlapCircle(Position, Mathf.Max(antDetectionRadius, ownRadius) + step + ownRadius,
             filter, nearbyAntColliders);
         nearbyAntCount = 0;
         for (int i = 0; i < count; i++)
@@ -442,8 +467,9 @@ public partial class AntMovement : MonoBehaviour
         return ownId < otherId ? axis : -axis;
     }
 
-    float SafeAntTravel(Vector2 direction, float travel, float ownRadius)
+    float SafeAntTravel(Vector2 direction, float travel, float ownRadius, out AntMovement blocker)
     {
+        blocker = null;
         for (int i = 0; i < nearbyAntCount; i++)
         {
             Vector2 delta = nearbyAntPositions[i] - Position;
@@ -453,45 +479,63 @@ public partial class AntMovement : MonoBehaviour
             if (squared < combined * combined)
             {
                 // Existing overlaps may only separate, never deepen or teleport.
-                if (projection > .00001f) return 0f;
+                if (projection > .00001f) { blocker = nearbyAntOwners[i]; return 0f; }
                 continue;
             }
             if (projection <= 0f) continue;
             float lateralSquared = squared - projection * projection;
             if (lateralSquared >= combined * combined) continue;
             float contact = projection - Mathf.Sqrt(Mathf.Max(0f, combined * combined - lateralSquared));
-            travel = Mathf.Min(travel, Mathf.Max(0f, contact - .001f));
+            float allowed = Mathf.Max(0f, contact - .001f);
+            if (allowed >= travel) continue;
+            travel = allowed;
+            blocker = nearbyAntOwners[i];
         }
         return travel;
     }
 
-    bool AntSidestepEndpointClear(Vector2 point)
+    bool SolidEndpointClear(Vector2 point, float radius = 0f)
     {
-        // Circle casts have a small grazing-contact tolerance. Check peer-induced
-        // sidesteps against actual closest-point clearance as a final backstop.
-        int count = Physics2D.OverlapCircle(point, Mathf.Max(.01f, physicalRadius) + .002f,
+        radius = Mathf.Max(.01f, radius > 0f ? radius : physicalRadius);
+        // Circle casts have a small grazing-contact tolerance. Check the final
+        // footprint at traffic sidesteps and along excavated soil boundaries.
+        int count = WorldContext.Physics(this).OverlapCircle(point, radius + .002f,
             ObstacleFilter(), antSidestepSolids);
         if (count == antSidestepSolids.Length) return false;
         for (int i = 0; i < count; i++)
         {
             var solid = antSidestepSolids[i];
             if (solid.attachedRigidbody == movementBody || solid.GetComponentInParent<AntMovement>() != null) continue;
-            if (Vector2.Distance(solid.ClosestPoint(point), point) < Mathf.Max(.01f, physicalRadius) + .001f) return false;
+            if (Vector2.Distance(solid.ClosestPoint(point), point) < radius + .001f) return false;
         }
         return true;
     }
 
-    float SafeLocalTravel(Vector2 direction, float step, float ownRadius)
+    [System.Flags]
+    private enum MovementRestriction { None = 0, Terrain = 1, Ant = 2, Navigation = 4, QuerySaturated = 8 }
+
+    float SafeLocalTravel(Vector2 direction, float step, float ownRadius) =>
+        EvaluateLocalTravel(direction, step, ownRadius, out _, out _);
+
+    float EvaluateLocalTravel(Vector2 direction, float step, float ownRadius,
+        out MovementRestriction restriction, out AntMovement blocker)
     {
-        float travel = Mathf.Min(ObstacleFreeDistance(direction, step, out _), SafeAntTravel(direction, step, ownRadius));
-        if (nearbyAntCount > 0)
+        float terrain = ObstacleFreeDistance(direction, step, out _);
+        float ants = SafeAntTravel(direction, step, ownRadius, out blocker);
+        restriction = terrain < step ? MovementRestriction.Terrain : MovementRestriction.None;
+        if (blocker != null) restriction |= MovementRestriction.Ant;
+        float travel = Mathf.Min(terrain, ants);
+        if (travel > 0f)
         {
-            bool clear = AntSidestepEndpointClear(Position + direction * travel);
+            bool clear = SolidEndpointClear(Position + direction * travel);
+            if (!clear) restriction |= MovementRestriction.Terrain;
             for (int attempt = 0; attempt < 6 && !clear; attempt++)
-            { travel *= .5f; clear = AntSidestepEndpointClear(Position + direction * travel); }
+            { travel *= .5f; clear = SolidEndpointClear(Position + direction * travel); }
             if (!clear) return 0f;
         }
-        return MovementEndpointAllowed(Position + direction * travel) ? travel : 0f;
+        if (MovementEndpointAllowed(Position + direction * travel)) return travel;
+        restriction |= MovementRestriction.Navigation;
+        return 0f;
     }
 
     [Header("Food Trail Detection")]
@@ -552,8 +596,27 @@ public partial class AntMovement : MonoBehaviour
     private FoodTrailPhase trailPhase;
     private Vector2 trailHeading, trailLoopStart, trailLoopHeading, failedTrailPosition;
     private float trailSteeringTimer, trailRecoveryElapsed, trailTravelDistance, failedTrailUntil;
-    private bool trailJoined, trailBorderRouteValid, trailLeftLoopStart, trailReturningHome;
+    private bool trailJoined, trailBorderRouteValid, trailLeftLoopStart, trailReturningHome, trailRejectedNestReturn;
     private AntState trailResumeState;
+    private PheromoneGrid returnTrailGrid;
+    private ulong returnTrailGeneration;
+    private bool returnTrailSnapshotValid;
+
+    void CaptureReturnTrailSnapshot()
+    {
+        returnTrailGrid = pheromoneGrid;
+        returnTrailGeneration = pheromoneGrid != null ? pheromoneGrid.FoodTrailGeneration : 0;
+        returnTrailSnapshotValid = true;
+    }
+
+    void EnsureReturnTrailSnapshot()
+    {
+        if (!returnTrailSnapshotValid || returnTrailGrid != pheromoneGrid) CaptureReturnTrailSnapshot();
+    }
+
+    float FollowingTrailStrength(Vector2 point) => trailReturningHome
+        ? pheromoneGrid.GetEstablishedFoodTrailStrength(point, returnTrailGeneration)
+        : pheromoneGrid.GetFoodTrailStrength(point);
     public string FoodTrailFollowingStatus => $"Route: {(trailReturningHome ? "Inbound" : "Outbound")}    Stage: {trailPhase}\nCommitted direction: {trailHeading.ToString("F2")}\nTravel: {trailTravelDistance:F1}    Recovery: {trailRecoveryElapsed:F1}s";
 
     void LogFoodTrailTransition(string message)
@@ -566,7 +629,8 @@ public partial class AntMovement : MonoBehaviour
     void TryBeginFoodTrailFollowing()
     {
         bool inbound = carriedFoodAmount > 0f && IsHomeSeeking;
-        if (pheromoneGrid == null || visualTargetKind != VisualTargetKind.None || currentState == AntState.FollowingFoodTrail ||
+        if (inbound) EnsureReturnTrailSnapshot();
+        if (pheromoneGrid == null || isFollowingBorder || visualTargetKind != VisualTargetKind.None || currentState == AntState.FollowingFoodTrail ||
             (!inbound && (carriedFoodAmount > 0f || !IsFoodSearching))) return;
         // Existing scent/memory tasks only yield to an established local ribbon.
         bool needsEstablishedRoute = inbound || currentState == AntState.FollowingScent || currentState == AntState.ReturningToFood;
@@ -590,10 +654,19 @@ public partial class AntMovement : MonoBehaviour
     bool TrySelectFoodTrailDirection(bool initial, out Vector2 selected)
     {
         selected = Vector2.zero;
+        trailRejectedNestReturn = false;
         float best = float.NegativeInfinity;
         float distance = TrailSampleDistance;
+        Vector2 localNest = Vector2.zero;
+        bool seesDepartureNest = !trailReturningHome && visionRadius > 0f &&
+            visionSensor.TryObserve(NestVisualAnchor, null, Position, visionRadius, ObstacleFilter(), movementBody, out localNest);
         Vector2 outward = homeVector.sqrMagnitude > homeVectorExhaustionThreshold * homeVectorExhaustionThreshold
             ? homeVector.normalized * (trailReturningHome ? 1f : -1f) : currentDirection.normalized;
+        if (initial && !trailReturningHome && homeVector.sqrMagnitude <= homeVectorExhaustionThreshold * homeVectorExhaustionThreshold && hasRememberedFood &&
+            (rememberedFoodDestination + homeVector).sqrMagnitude > .001f)
+            outward = (rememberedFoodDestination + homeVector).normalized;
+        if (initial && seesDepartureNest && (Position - localNest).sqrMagnitude > nestArrivalRadius * nestArrivalRadius)
+            outward = (Position - localNest).normalized;
         if (outward.sqrMagnitude < .001f) outward = Vector2.up;
         float homeWeight = initial ? foodTrailInitialHomeInfluence : Mathf.Lerp(foodTrailInitialHomeInfluence,
             foodTrailHomeInfluence, Mathf.Clamp01(trailTravelDistance / (distance * 3f)));
@@ -602,15 +675,27 @@ public partial class AntMovement : MonoBehaviour
             float angle = i * Mathf.PI / 8f;
             Vector2 direction = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
             float alignment = Vector2.Dot(direction, trailHeading);
+            // A fresh return join must offer progress toward estimated home,
+            // not merely win the score as the only route back along our deposits.
+            if (initial && trailReturningHome && Vector2.Dot(direction, outward) <= .25f) continue;
             // Keep the chosen polarity; curves may turn toward home without a reversal.
             if (!initial && alignment < -.25f) continue;
-            float near = pheromoneGrid.GetFoodTrailStrength(Position + direction * distance * .5f);
-            float middle = pheromoneGrid.GetFoodTrailStrength(Position + direction * distance);
-            float far = pheromoneGrid.GetFoodTrailStrength(Position + direction * distance * 1.5f);
+            float near = FollowingTrailStrength(Position + direction * distance * .5f);
+            float middle = FollowingTrailStrength(Position + direction * distance);
+            float far = FollowingTrailStrength(Position + direction * distance * 1.5f);
             float threshold = Mathf.Max(.00001f, foodTrailDetectionThreshold);
             if (near < threshold || middle < threshold || far < threshold) continue;
             if (!MovementEndpointAllowed(Position + direction * distance) ||
                 ObstacleFreeDistance(direction, distance, out _) < distance) continue;
+            if (seesDepartureNest)
+            {
+                Vector2 away = Position - localNest;
+                float towardDistance = Mathf.Clamp(Vector2.Dot(-away, direction), 0f, distance * 1.5f);
+                bool reenters = away.magnitude > nestArrivalRadius &&
+                    (away + direction * towardDistance).sqrMagnitude <= nestArrivalRadius * nestArrivalRadius;
+                if (reenters || initial && away.sqrMagnitude > nestArrivalRadius * nestArrivalRadius && Vector2.Dot(direction, away) < 0f)
+                { trailRejectedNestReturn = true; continue; }
+            }
             float strength = (near + middle + far) / (3f * Mathf.Max(.00001f, pheromoneGrid.foodTrailMaxStrength));
             float persistence = initial ? .35f : foodTrailDirectionalPersistence;
             float score = 3f + strength * foodTrailStrengthInfluence + alignment * persistence +
@@ -659,7 +744,6 @@ public partial class AntMovement : MonoBehaviour
         {
             currentState = AntState.ReturningToNest;
             nestScentCheckTimer = 0f;
-            CheckForNestScent();
         }
         else
         {
@@ -691,14 +775,18 @@ public partial class AntMovement : MonoBehaviour
                 float strongest = 0f;
                 for (int i = 0; i < sources.Count; i++)
                 {
+                    if (!WorldContext.Same(this, sources[i])) continue;
                     float strength = sources[i].GetScentStrength(Position);
                     if (strength > strongest) { strongest = strength; trackedFoodScent = sources[i]; }
                 }
             }
             bool localTrail = pheromoneGrid.TrySenseFoodTrail(Position, foodTrailDetectionRadius,
-                foodTrailDetectionThreshold, out _, out Vector2 nearbyDirection);
-            bool onTrail = pheromoneGrid.GetFoodTrailStrength(Position) >= Mathf.Max(.00001f, foodTrailDetectionThreshold);
+                foodTrailDetectionThreshold, out _, out Vector2 nearbyDirection,
+                trailReturningHome ? returnTrailGeneration : ulong.MaxValue);
+            bool onTrail = FollowingTrailStrength(Position) >= Mathf.Max(.00001f, foodTrailDetectionThreshold);
             bool viable = TrySelectFoodTrailDirection(!trailJoined, out Vector2 selected);
+            if (!viable && trailRejectedNestReturn)
+            { AbandonFoodTrail("Local trail leads back into visible nest"); return; }
             trailBorderRouteValid = viable && onTrail;
             if (viable && (onTrail || trailJoined))
             {
@@ -756,10 +844,12 @@ public partial class AntMovement : MonoBehaviour
              movementState == AntState.FollowingFoodTrail && trailReturningHome);
         if (!loadedReturn || pheromoneGrid == null || pheromoneGrid.cellSize <= 0f)
         {
+            if (carriedFoodAmount <= 0f) returnTrailSnapshotValid = false;
             foodTrailTripActive = false;
             foodTrailDistanceToNextDrop = 0f;
             return;
         }
+        EnsureReturnTrailSnapshot(); // Capture before this trip creates any new cells.
         float distance = displacement.magnitude;
         if (distance <= .00001f) return;
         if (!foodTrailTripActive)
@@ -798,18 +888,18 @@ public partial class AntMovement : MonoBehaviour
         if (showActiveSniffRadius)
         {
             Gizmos.color = new Color(.7f, .4f, 1f, .5f);
-            Gizmos.DrawWireSphere(Application.isPlaying ? (Vector3)Position : transform.position, activeSensorySniffRadius);
+            Gizmos.DrawWireSphere(Application.isPlaying ? new Vector3(Position.x, Position.y, transform.position.z) : transform.position, activeSensorySniffRadius);
         }
         if (showVisionRadius)
         {
             Gizmos.color = new Color(.3f, .8f, 1f, .7f);
-            Vector3 eye = Application.isPlaying ? (Vector3)Position : transform.position;
+            Vector3 eye = Application.isPlaying ? new Vector3(Position.x, Position.y, transform.position.z) : transform.position;
             Gizmos.DrawWireSphere(eye, visionRadius);
             if (Application.isPlaying && visualTargetKind != VisualTargetKind.None)
-                Gizmos.DrawLine(eye, visibleTargetPoint);
+                Gizmos.DrawLine(eye, new Vector3(visibleTargetPoint.x, visibleTargetPoint.y, eye.z));
         }
         if (!showObstacleDebug) return;
-        Vector3 origin = Application.isPlaying ? (Vector3)Position : transform.position;
+        Vector3 origin = Application.isPlaying ? new Vector3(Position.x, Position.y, transform.position.z) : transform.position;
         Gizmos.color = Color.white;
         Gizmos.DrawWireSphere(origin, physicalRadius);
         Gizmos.color = Color.yellow;
@@ -822,11 +912,11 @@ public partial class AntMovement : MonoBehaviour
             Gizmos.color = new Color(1f, .55f, .05f);
             Gizmos.DrawLine(origin, origin + (Vector3)trailHeading * foodTrailSampleDistance);
         }
-        if (hasObstacleHit) { Gizmos.color = Color.red; Gizmos.DrawSphere(obstacleHitPoint, .05f); }
+        if (hasObstacleHit) { Gizmos.color = Color.red; Gizmos.DrawSphere(new Vector3(obstacleHitPoint.x, obstacleHitPoint.y, origin.z), .05f); }
         if (isFollowingBorder)
         {
             Gizmos.color = Color.magenta;
-            Gizmos.DrawWireSphere(borderStartPosition, borderLoopPositionTolerance);
+            Gizmos.DrawWireSphere(new Vector3(borderStartPosition.x, borderStartPosition.y, origin.z), borderLoopPositionTolerance);
             Gizmos.DrawLine(origin, origin + (Vector3)borderNormal * obstacleDetectionDistance);
             Gizmos.DrawWireSphere(origin, physicalRadius + borderClearance);
         }
@@ -985,6 +1075,7 @@ public partial class AntMovement : MonoBehaviour
     void AbandonSearch()
     {
         if (carriedFoodAmount > 0f) return;
+        RecordDigNavigationTrigger("AbandonSearch: exploration search abandoned; returning to nest", true);
         returningFrustrated = true;
         boundaryTurning = sniffingAtBoundary = committedAfterSniff = false;
         currentState = AntState.ReturningToNest;
@@ -1045,7 +1136,7 @@ public partial class AntMovement : MonoBehaviour
         Vector2 position = Position;
         SteerTowards(Quaternion.Euler(0f, 0f, zigLeft ? zigZagAngle : -zigZagAngle) * generalDirection);
         Vector2 next = position + currentDirection * speed * Time.deltaTime;
-        if (!IsExplorationStepAllowed(position, next))
+        if (!TrafficOwnsSteering && !IsExplorationStepAllowed(position, next))
         {
             generalDirection = FindReachableExplorationDirection(position, generalDirection, Mathf.Min(relocationDistance, boundaryRecoveryDistance));
             if (Time.time >= boundaryPenaltyTime)
@@ -1105,6 +1196,8 @@ public partial class AntMovement : MonoBehaviour
 
     void Awake()
     {
+        // Existing serialized ants may predate the required membership component.
+        if (!TryGetComponent<WorldLayerMember>(out _)) gameObject.AddComponent<WorldLayerMember>();
         movementBody = GetComponent<Rigidbody2D>();
         movementBody.bodyType = RigidbodyType2D.Kinematic;
         movementBody.gravityScale = 0f;
@@ -1115,10 +1208,10 @@ public partial class AntMovement : MonoBehaviour
 
     void Start()
     {
-        pheromoneGrid = FindFirstObjectByType<PheromoneGrid>();
-        nestScent = FindFirstObjectByType<NestScent>();
-        nestStorage = FindFirstObjectByType<NestStorage>();
-        nestPosition = Vector2.zero; // Replace with the nest transform later.
+        pheromoneGrid = WorldContext.Find<PheromoneGrid>(this);
+        nestScent = WorldContext.Find<NestScent>(this);
+        nestStorage = WorldContext.Find<NestStorage>(this);
+        nestPosition = NestVisualAnchor != null ? (Vector2)NestVisualAnchor.transform.position : Vector2.zero;
         homeVector = nestPosition - Position;
         generalDirection = Random.insideUnitCircle.normalized;
         if (generalDirection.sqrMagnitude < 0.01f) generalDirection = Vector2.up;
@@ -1131,6 +1224,11 @@ public partial class AntMovement : MonoBehaviour
         searchFailures.RemoveAll(failure => failure.expires <= Time.time);
         UpdateMovementEstimation();
         desiredMovement = executedMovement = Vector2.zero;
+        taskNavigationDirection = trafficMovementIntention = trafficActual = Vector2.zero;
+        trafficEvaluated = trafficOwnedStep = trafficStepLimited = false;
+        trafficFollowingPeer = null;
+        trafficRestriction = MovementRestriction.None;
+        trafficBlocker = null;
         hasObstacleHit = forwardBlocked = false;
         Vector2 positionBeforeMovement = Position;
         AntState stateBeforeUpdate = currentState;
@@ -1138,28 +1236,35 @@ public partial class AntMovement : MonoBehaviour
             currentState == AntState.Resting || currentState == AntState.ShouldBeHome)) EndBorder("Behavior paused or completed");
 
         ValidateTrafficTask();
-        UpdateVision();
-        UpdateActiveSniff();
-        if (!TryNavigateVisually() && !TryInvestigateScent()) switch (currentState)
+        bool excavationStep = excavationController != null && excavationController.TryHandleFixedStep(Time.deltaTime);
+        if (!excavationStep)
         {
-            case AntState.Exploring: Explore(); break;
-            case AntState.SearchingForUnexplored: SearchForUnexplored(); break;
-            case AntState.FollowingScent: FollowScent(); break;
-            case AntState.FollowingFoodTrail: FollowFoodTrail(); break;
-            case AntState.Collecting: CollectFood(); break;
-            case AntState.ReturningToNest: ReturnToNest(); break;
-            case AntState.PersistentSearch: PersistentSearch(); break;
-            case AntState.Resting:
-                restTimer -= Time.deltaTime;
-                if (restTimer <= 0f) ExitNest();
-                break;
-            case AntState.AtNest: break;
-            case AntState.ShouldBeHome:
-                if (!CheckNestArrival()) CheckForNestScent();
-                break;
-            case AntState.FollowingNestScent: FollowNestScent(); break;
-            case AntState.ReturningToFood: ReturnToFood(); break;
+            UpdateVision();
+            UpdateActiveSniff();
+            if (!TryNavigateVisually() && !TryInvestigateScent()) switch (currentState)
+            {
+                case AntState.Exploring: Explore(); break;
+                case AntState.SearchingForUnexplored: SearchForUnexplored(); break;
+                case AntState.FollowingScent: FollowScent(); break;
+                case AntState.FollowingFoodTrail: FollowFoodTrail(); break;
+                case AntState.Collecting: CollectFood(); break;
+                case AntState.ReturningToNest: ReturnToNest(); break;
+                case AntState.PersistentSearch: PersistentSearch(); break;
+                case AntState.Resting:
+                    restTimer -= Time.deltaTime;
+                    if (restTimer <= 0f) ExitNest();
+                    break;
+                case AntState.AtNest: break;
+                case AntState.ShouldBeHome:
+                    if (!CheckNestArrival()) CheckForNestScent();
+                    break;
+                case AntState.FollowingNestScent: FollowNestScent(); break;
+                case AntState.ReturningToFood: ReturnToFood(); break;
+            }
         }
+
+        if (!trafficEvaluated && (trafficPassing || trafficYielding))
+            ClearTrafficManeuver("Movement paused or task completed");
 
         // Track actual world displacement for every movement state in one place.
         // Stationary states contribute zero, without retaining movement history.
@@ -1198,7 +1303,7 @@ public partial class AntMovement : MonoBehaviour
 
         // Scent following moves along generalDirection rather than currentDirection.
         // Keep the steering heading aligned with that motion for a smooth return.
-        if ((currentState == AntState.FollowingScent || currentState == AntState.FollowingNestScent) && displacement.sqrMagnitude > 0f)
+        if (!antMovementAdjusted && (currentState == AntState.FollowingScent || currentState == AntState.FollowingNestScent) && displacement.sqrMagnitude > 0f)
             currentDirection = displacement.normalized;
 
         // Finish tracking the arrival step before resetting navigation for a new trip.
@@ -1208,12 +1313,14 @@ public partial class AntMovement : MonoBehaviour
         TrackExplorationDiagnostics(stateBeforeUpdate, positionBeforeMovement, displacement);
         UpdateLandmarkDetection();
         UpdateFoodTrailDetection();
+        if (excavationController != null) excavationController.ObserveNavigation();
     }
 
     void OnDisable()
     {
         investigationActive = false;
         ClearTrafficManeuver("Disabled");
+        breadcrumbCount = 0;
         activeSniffTimer = 0f;
         ClearVisualContact(false);
         visionCheckTimer = 0f;
@@ -1251,7 +1358,7 @@ public partial class AntMovement : MonoBehaviour
         for (int i = 0; i < landmarks.Count; i++)
         {
             Landmark landmark = landmarks[i];
-            if (landmark == null || !landmark.isActiveAndEnabled)
+            if (landmark == null || !landmark.isActiveAndEnabled || !WorldContext.Same(this, landmark))
                 continue;
 
             if (!landmark.IsWithinDetectionRange(position))
@@ -1496,6 +1603,7 @@ public partial class AntMovement : MonoBehaviour
         float threshold = Mathf.Max(0.001f, homeVectorExhaustionThreshold);
         if (estimate.sqrMagnitude <= threshold * threshold)
         {
+            RecordDigNavigationTrigger("CheckHomeArrival: estimated home vector exhausted", true);
             currentState = AntState.ShouldBeHome;
             Debug.Log("should be home");
             Debug.Log($"Actual distance from nest: {Vector2.Distance(Position, nestPosition):F3}", this);
@@ -1507,7 +1615,8 @@ public partial class AntMovement : MonoBehaviour
 
     bool CheckNestArrival()
     {
-        if (Vector2.Distance(Position, nestPosition) > nestArrivalRadius)
+        Vector2 entrance = NestVisualAnchor != null ? (Vector2)NestVisualAnchor.transform.position : nestPosition;
+        if (Vector2.Distance(Position, entrance) > nestArrivalRadius)
             return false;
 
         currentState = AntState.AtNest;
@@ -1575,6 +1684,9 @@ public partial class AntMovement : MonoBehaviour
         if (desiredDirection.sqrMagnitude < 0.001f)
             return;
 
+        taskNavigationDirection = desiredDirection.normalized;
+        if (TrafficOwnsSteering) return;
+
         // Vector3.RotateTowards can choose an out-of-plane axis for exactly
         // opposite headings. Projecting back to XY then erases the entire turn.
         Vector2 desired = desiredDirection.normalized;
@@ -1608,7 +1720,7 @@ public partial class AntMovement : MonoBehaviour
 
         // Collider overlap is physical contact; scent alone never starts collection.
         FoodSource source = other.GetComponentInParent<FoodSource>();
-        if (source == null || !source.IsAvailable)
+        if (source == null || !source.IsAvailable || !WorldContext.Same(this, source))
             return;
 
         contactedFoodSource = source;
@@ -1636,6 +1748,7 @@ public partial class AntMovement : MonoBehaviour
         if (carriedFoodAmount > 0f)
         {
             carriedFoodType = contactedFoodSource.FoodType;
+            CaptureReturnTrailSnapshot();
             if (!hasRememberedFood)
             {
                 rememberedFoodDestination = -homeVector;
@@ -1662,10 +1775,11 @@ public partial class AntMovement : MonoBehaviour
         SteerTowards(desiredDirection);
 
         Vector2 nextPosition = position + currentDirection * speed * Time.deltaTime;
-        bool blocked = !IsExplorationStepAllowed(position, nextPosition);
+        bool blocked = !TrafficOwnsSteering && !IsExplorationStepAllowed(position, nextPosition);
 
         if (blocked)
         {
+            RecordDigNavigationTrigger("Explore: exploration distance/grid boundary blocked movement", false);
             RecordExplorationDiagnosticBlock(position, nextPosition);
             if (!boundaryTurning)
             {
@@ -2021,14 +2135,19 @@ public partial class AntMovement : MonoBehaviour
     bool IsExplorationStepAllowed(Vector2 position, Vector2 nextPosition)
     {
         if (!pheromoneGrid.IsInsideGrid(nextPosition))
+        {
+            RecordDigNavigationTrigger("Exploration step rejected: outside pheromone grid", false);
             return false;
+        }
 
         float radiusSquared = maxExplorationDistance * maxExplorationDistance;
         float currentDistanceSquared = (position - nestPosition).sqrMagnitude;
         float nextDistanceSquared = (nextPosition - nestPosition).sqrMagnitude;
-        return currentDistanceSquared > radiusSquared
+        bool allowed = currentDistanceSquared > radiusSquared
             ? nextDistanceSquared < currentDistanceSquared
             : nextDistanceSquared <= radiusSquared;
+        if (!allowed) RecordDigNavigationTrigger("Exploration step rejected: maximum exploration distance", false);
+        return allowed;
     }
 
     Vector2 FindReachableExplorationDirection(Vector2 position, Vector2 preferredDirection, float travelDistance)
@@ -2235,6 +2354,8 @@ public partial class AntMovement : MonoBehaviour
 
         Vector2 recoveredDirection = BorderGoal(requireScentGradient: true);
         if (recoveredDirection.sqrMagnitude < .001f) return false; // Never reuse the old heading.
+        float clearance = Mathf.Max(obstacleDetectionDistance, borderExitClearance);
+        if (ObstacleFreeDistance(recoveredDirection, clearance, out _) < clearance) return false;
         EndBorder("Food scent recovered"); // Preserves the current-strength baseline.
         generalDirection = transform.InverseTransformDirection(recoveredDirection);
         scentCheckTimer = 0f;
@@ -2244,10 +2365,11 @@ public partial class AntMovement : MonoBehaviour
     void CheckForFoodScent()
     {
         if (Time.time < foodApproachSuppressedUntil) return;
-        FoodScent[] foodSources = FindObjectsByType<FoodScent>(FindObjectsSortMode.None);
+        var foodSources = FoodScent.ActiveSources;
         Vector2 position = Position;
         foreach (FoodScent food in foodSources)
         {
+            if (!WorldContext.Same(this, food)) continue;
             float strength = food.GetScentStrength(position);
             if (strength <= 0f) continue;
             trackedFoodScent = food;
@@ -2296,9 +2418,9 @@ public partial class AntMovement : MonoBehaviour
     {
         if (isFollowingBorder) return trackedFoodScent != null ? trackedFoodScent.GetScentStrength(Position) : 0f;
         float strongest = 0f;
-        FoodScent[] foodSources = FindObjectsByType<FoodScent>(FindObjectsSortMode.None);
+        var foodSources = FoodScent.ActiveSources;
         foreach (FoodScent food in foodSources)
-            strongest = Mathf.Max(strongest, food.GetScentStrength(Position));
+            if (WorldContext.Same(this, food)) strongest = Mathf.Max(strongest, food.GetScentStrength(Position));
         return strongest;
     }
 
@@ -2330,6 +2452,7 @@ public partial class AntMovement : MonoBehaviour
 
     void BeginBorder(RaycastHit2D hit)
     {
+        CommitFoodInvestigationToBorder();
         int previousSide = borderSide;
         float previousEntryDistance = navigationDistanceSinceEntry;
         borderNormal = hit.normal;
@@ -2384,6 +2507,7 @@ public partial class AntMovement : MonoBehaviour
 
     Vector2 BorderGoal(bool requireScentGradient = false)
     {
+        if (excavationTravelActive) return (excavationTravelGoal-Position).normalized;
         if (visualNavigationActive && VisualTargetValid) return (visibleTargetPoint - Position).normalized;
         if (investigationActive) return investigationDirection;
         if (currentState == AntState.FollowingFoodTrail) return trailHeading;
@@ -2415,6 +2539,7 @@ public partial class AntMovement : MonoBehaviour
         failedBorderUntil = Time.time + Mathf.Max(.1f, failedDetourMemorySeconds);
         failedBorderAttempts++;
         EndBorder(reason);
+        if (excavationTravelActive) { excavationController.NotifyCycleBorderFailure(reason); return; }
         if (currentState == AntState.Exploring || currentState == AntState.PersistentSearch)
         {
             SearchFailed();
@@ -2441,7 +2566,7 @@ public partial class AntMovement : MonoBehaviour
         if (borderBehavior != currentState)
         { borderBehavior = currentState; borderGoalCheckTime = borderClearTime = 0f; }
         borderGoalCheckTime -= Time.deltaTime;
-        if (currentState == AntState.ReturningToNest || currentState == AntState.FollowingFoodTrail || borderGoalCheckTime <= 0f)
+        if (excavationTravelActive || currentState == AntState.ReturningToNest || currentState == AntState.FollowingFoodTrail || borderGoalCheckTime <= 0f)
         {
             borderGoalDirection = BorderGoal();
             borderGoalCheckTime = Mathf.Max(.05f, scentCheckTime);
@@ -2456,7 +2581,12 @@ public partial class AntMovement : MonoBehaviour
             if (visibleDistance > exitDistance)
                 goalClear = ObstacleFreeDistance(borderGoalDirection, visibleDistance, out _) >= visibleDistance;
         }
+        if(excavationTravelActive&&goalClear)goalClear=ExcavationNavigationSegmentClear(Position,excavationTravelGoal);
         borderClearTime = goalClear ? borderClearTime + Time.deltaTime : 0f;
+        if (excavationTravelActive && goalClear && borderDistance >= Mathf.Max(.25f,physicalRadius*2f) && borderClearTime >= Mathf.Max(.05f,borderExitConfirmation))
+        {
+            Vector2 goal=borderGoalDirection;EndBorder("Dirt transportation route clear");ExecuteBorderStep(goal,step);return;
+        }
         // Only PI-based homing may use this exit. Food seeking keeps its
         // separate scent-recovery handoff and never uses a goal-clear exit.
         if (currentState == AntState.ReturningToNest && goalClear &&

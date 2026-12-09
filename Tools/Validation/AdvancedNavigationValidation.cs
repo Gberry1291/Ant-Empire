@@ -11,6 +11,7 @@ public static class AdvancedNavigationValidation
     public static void RunSensing(){SessionState.SetString("AdvancedNavigationPhase","52");EditorApplication.EnterPlaymode();}
     public static void RunCommitment(){SessionState.SetString("AdvancedNavigationPhase","53");EditorApplication.EnterPlaymode();}
     public static void RunTraffic(){SessionState.SetString("AdvancedNavigationPhase","6");EditorApplication.EnterPlaymode();}
+    public static void RunReturnTrail(){SessionState.SetString("AdvancedNavigationPhase","return");EditorApplication.EnterPlaymode();}
     static void Set(object target,string key,object value)=>target.GetType().GetField(key,Flags).SetValue(target,value);
     static object Get(object target,string key)=>target.GetType().GetField(key,Flags).GetValue(target);
     static object Call(object target,string key,params object[] args)=>target.GetType().GetMethod(key,Flags).Invoke(target,args);
@@ -36,7 +37,7 @@ public static class AdvancedNavigationValidation
     {
         string phase=SessionState.GetString("AdvancedNavigationPhase","");if(!Application.isPlaying||phase=="")return;
         SessionState.SetString("AdvancedNavigationPhase","");
-        try {if(phase=="52")Sensing();else if(phase=="53")Commitment();else if(phase=="6")Traffic();EditorApplication.Exit(0);}catch(Exception error){Debug.LogException(error);EditorApplication.Exit(1);}
+        try {if(phase=="52")Sensing();else if(phase=="53")Commitment();else if(phase=="6")Traffic();else if(phase=="return")ReturnTrail();EditorApplication.Exit(0);}catch(Exception error){Debug.LogException(error);EditorApplication.Exit(1);}
     }
     static void Sensing()
     {
@@ -91,7 +92,7 @@ public static class AdvancedNavigationValidation
         var nestObj=new GameObject("AdvancedTestNest");var nest=nestObj.AddComponent<NestScent>();nest.scentRadius=30;Set(ant,"nestScent",nest);
         Set(ant,"trailSteeringTimer",0f);Step(ant);Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail","Nest scent interrupted viable trail");
         Set(ant,"visionRadius",20f);Step(ant);Require((bool)Get(ant,"visualNavigationActive")&&Get(ant,"visualTargetKind").ToString()=="Nest","Inbound vision lost nest relevance");
-        Set(ant,"visionRadius",0f);Call(ant,"AbandonFoodTrail","validation loss");Require(Get(ant,"currentState").ToString()=="FollowingNestScent"&&ant.CarriedFoodAmount==1,"Inbound lost homing fallback");
+        Set(ant,"visionRadius",0f);Call(ant,"AbandonFoodTrail","validation loss");Require(Get(ant,"currentState").ToString()=="ReturningToNest"&&ant.CarriedFoodAmount==1,"Inbound lost homing fallback");
         Debug.Log("PHASE53 CHECK PASS: loaded inbound polarity, reinforcement, PI, commitment over nest scent, nest vision and homing fallback");Clear();
 
         grid=Grid();ant=Ant(grid,new Vector2(8,0),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"UpdateFoodTrailDetection");
@@ -100,9 +101,287 @@ public static class AdvancedNavigationValidation
     }
 
     static void Body(AntMovement ant){ant.gameObject.AddComponent<CircleCollider2D>().radius=.15f;ant.GetComponent<CircleCollider2D>().isTrigger=true;}
-    static void Motor(AntMovement ant,Vector2 direction){Call(ant,"CommitAntAwareMovement",direction,ant.speed*Time.deltaTime);Physics2D.SyncTransforms();}
+    static void Motor(AntMovement ant,Vector2 direction){Call(ant,"CommitAntAwareMovement",direction,ant.speed*Time.fixedDeltaTime);Physics2D.SyncTransforms();}
+    static void ObstructionClassification()
+    {
+        foreach (bool soil in new[] { false, true })
+        foreach (int peerPosition in new[] { 0, 1, 2 })
+        {
+            var grid = Grid();
+            var ant = Ant(grid, Vector2.zero, Vector2.right);
+            Body(ant);
+            if (soil) Wall(new Vector2(.85f, 0), new Vector2(.1f, 2));
+            AntMovement peer = null;
+            if (peerPosition != 0)
+            {
+                peer = Ant(grid, new Vector2(.6f, peerPosition == 1 ? 0f : .6f), Vector2.left);
+                Body(peer);
+            }
+            Physics2D.SyncTransforms();
+            Require((bool)Call(ant, "GatherNearbyAnts", 1f, .16f), "Obstruction query saturated");
+            object[] args = { Vector2.right, 1f, .16f, null, null };
+            float distance = (float)Call(ant, "EvaluateLocalTravel", args);
+            string expected = soil ? (peerPosition == 1 ? "Terrain, Ant" : "Terrain") :
+                (peerPosition == 1 ? "Ant" : "None");
+            Require(args[3].ToString() == expected && (AntMovement)args[4] == (peerPosition == 1 ? peer : null),
+                "Incorrect obstruction classification: " + args[3] + " expected " + expected);
+            Require((distance < 1f) == (expected != "None"), "Incorrect obstruction distance");
+            Clear();
+        }
+        Debug.Log("PHASE6 CHECK PASS: independent terrain and ant restrictions, including nearby non-blocker");
+    }
+
+    static void LoadedPriority()
+    {
+        foreach (bool firstLoaded in new[] { false, true })
+        foreach (bool secondLoaded in new[] { false, true })
+        {
+            var grid = Grid();
+            var first = Ant(grid, new Vector2(-1, 0), Vector2.right, "FollowingScent");
+            var second = Ant(grid, new Vector2(1, 0), Vector2.left, "FollowingScent");
+            Body(first);
+            Body(second);
+            Set(first, "carriedFoodAmount", firstLoaded ? 1f : 0f);
+            Set(second, "carriedFoodAmount", secondLoaded ? 1f : 0f);
+            bool expected = firstLoaded == secondLoaded
+                ? first.GetEntityId().GetHashCode() < second.GetEntityId().GetHashCode()
+                : firstLoaded;
+            for (int step = 0; step < 500 && (Pos(first).x < 1.4f || Pos(second).x > -1.4f); step++)
+            {
+                Motor(first, Vector2.right);
+                Motor(second, Vector2.left);
+                Require((bool)Call(first, "HasTrafficPriority", second) == expected &&
+                    (bool)Call(second, "HasTrafficPriority", first) != expected, "Inconsistent right of way");
+                Require(Vector2.Distance(Pos(first), Pos(second)) >= .319f, "Priority encounter overlapped");
+            }
+            Require(Pos(first).x >= 1.4f && Pos(second).x <= -1.4f, "Priority encounter did not clear");
+            Require(first.IsLoaded == firstLoaded && second.IsLoaded == secondLoaded &&
+                Get(first, "currentState").ToString() == "FollowingScent" &&
+                Get(second, "currentState").ToString() == "FollowingScent", "Encounter changed a task or load");
+            Clear();
+        }
+        Debug.Log("PHASE6 CHECK PASS: both mixed-load orderings and the two equal-load priority cases");
+    }
+
+    static void OpenYield()
+    {
+        var grid = Grid();
+        var loaded = Ant(grid, new Vector2(-.8f, 0), Vector2.right, "FollowingScent");
+        var empty = Ant(grid, new Vector2(.25f, 0), Vector2.left, "FollowingScent");
+        Body(loaded);
+        Body(empty);
+        Set(loaded, "carriedFoodAmount", 1f);
+        loaded.speed = .65f;
+        empty.speed = 1.3f;
+        loaded.antAvoidanceStrength = 0f;
+        empty.antAvoidanceStrength = 4f;
+        Set(empty, "passingCommitmentDuration", 4f);
+        Physics2D.SyncTransforms();
+        int heldSteps = 0;
+        for (int frame = 0; frame < 420 && Pos(empty).x > -1.2f; frame++)
+        {
+            Motor(loaded, Vector2.right);
+            Vector2 before = Pos(empty);
+            bool holding = (bool)Get(empty, "trafficYielding");
+            Motor(empty, Vector2.left);
+            if (holding && Pos(loaded).x < before.x + .32f)
+            {
+                Require(Pos(empty) == before, "Yielding ant returned while the opposing ant was passing");
+                heldSteps++;
+            }
+            Require(Vector2.Distance(Pos(loaded), Pos(empty)) >= .319f, "Chamber yield overlapped");
+        }
+        Require(heldSteps >= 2 && Pos(empty).x <= -1.2f && !(bool)Get(empty, "trafficYielding"),
+            "Chamber yield did not hold and resume");
+        Debug.Log("PHASE6 CHECK PASS: open chamber sidestep holds until the opposing ant passes");
+        Clear();
+    }
+
+    static void FollowingQueue()
+    {
+        var grid = Grid();
+        var queue = new AntMovement[4];
+        var followed = new bool[queue.Length];
+        for (int i = 0; i < queue.Length; i++)
+        {
+            queue[i] = Ant(grid, new Vector2(-.55f * i, 0f), Vector2.right, "FollowingScent");
+            Body(queue[i]);
+            queue[i].speed = i == 0 ? .65f : 1.8f;
+            queue[i].scentCheckTime = 1000f;
+        }
+        Physics2D.SyncTransforms();
+        for (int frame = 0; frame < 160; frame++)
+        {
+            if (frame == 90) queue[0].speed = 3.5f;
+            for (int i = 0; i < queue.Length; i++)
+            {
+                Step(queue[i]);
+                followed[i] |= Get(queue[i], "trafficFollowingPeer") != null;
+                Require(!(bool)Get(queue[i], "trafficPassing"), "Same-direction queue attempted a pass");
+                if (i > 0) Require(Pos(queue[i - 1]).x - Pos(queue[i]).x >= .319f,
+                    "Same-direction queue lost spacing or order");
+            }
+        }
+        Require(followed[1] && followed[2] && followed[3], "Queue did not propagate following");
+        Require(Get(queue[1], "trafficFollowingPeer") == null, "Follower did not release after leader pulled away");
+        Debug.Log("PHASE6 CHECK PASS: four-ant queue through FixedUpdate, safe separation and following release");
+        Clear();
+    }
+
+    static void CurvedRetreat()
+    {
+        var grid = Grid();
+        Vector2 corner = Vector2.zero;
+        Vector2 tangent = new Vector2(.8660254f, .5f);
+        Vector2 normal = new Vector2(-tangent.y, tangent.x);
+        Vector2 mouth = tangent * 2.05f;
+        Vector2 outside = tangent * 2.5f;
+        var solids = new Collider2D[4];
+        for (int i = 0; i < 2; i++)
+        {
+            float side = i == 0 ? 1f : -1f;
+            solids[i] = Wall(new Vector2(-1f, .29f * side), new Vector2(2.14f, .10f)).GetComponent<Collider2D>();
+            var wall = Wall(mouth * .5f + normal * .29f * side, new Vector2(mouth.magnitude + .11f, .10f));
+            wall.transform.rotation = Quaternion.Euler(0f, 0f, 30f);
+            solids[i + 2] = wall.GetComponent<Collider2D>();
+        }
+        var loaded = Ant(grid, new Vector2(-1.32f, 0), Vector2.right, "FollowingScent");
+        var empty = Ant(grid, tangent * 1.25f, -tangent, "FollowingScent");
+        Body(loaded);
+        Body(empty);
+        loaded.speed = empty.speed = 1.1f;
+        Set(loaded, "carriedFoodAmount", 1f);
+        Physics2D.SyncTransforms();
+        // Enter through the bend first to build history using the movement path.
+        for (int i = 0; i < 80 && Pos(empty).x > -.14f; i++)
+        {
+            Vector2 heading = Pos(empty).x > .021f ? (corner - Pos(empty)).normalized : Vector2.left;
+            Set(empty, "taskNavigationDirection", Vector2.left);
+            Motor(empty, heading);
+        }
+        Require(Pos(empty).x < -.05f, "Curved approach did not seed recent movement");
+        int retreatFrames = 0;
+        float retreatHeight = 0f;
+        bool pocket = false;
+        bool reentering = false;
+        for (int i = 0; i < 1000; i++)
+        {
+            Vector2 heading = Pos(loaded).x < -.035f ? (corner - Pos(loaded)).normalized : (outside + tangent * 2f - Pos(loaded)).normalized;
+            Set(loaded, "taskNavigationDirection", heading);
+            Motor(loaded, heading);
+            Vector2 position = Pos(empty);
+            bool retreating = (bool)Get(empty, "trafficRetreating");
+            if (retreating)
+            {
+                retreatFrames++;
+                retreatHeight = Mathf.Max(retreatHeight, position.y);
+                pocket |= (bool)Get(empty, "trafficYielding");
+            }
+            if (!retreating && pocket && Vector2.Dot(position, tangent) > 1.8f && Mathf.Abs(Vector2.Dot(position, normal)) > .05f)
+                reentering = true;
+            heading = position.x < .035f ? Vector2.left : (corner - position).normalized;
+            if (reentering)
+            {
+                if (Vector2.Distance(position, outside) < .03f) reentering = false;
+                else if (Vector2.Dot(position, tangent) < 2.38f) heading = tangent;
+                else heading = (outside - position).normalized;
+            }
+            Set(empty, "taskNavigationDirection", heading);
+            Motor(empty, heading);
+            Require(Vector2.Distance(Pos(loaded), Pos(empty)) >= .319f, "Curved encounter overlapped");
+            foreach (var solid in solids)
+                Require(Vector2.Distance(Pos(empty), solid.ClosestPoint(Pos(empty))) >= .149f, "Curved retreat clipped terrain");
+            if (Pos(empty).x < -1.1f && Vector2.Dot(Pos(loaded), tangent) > 2.8f) break;
+        }
+        Require(retreatFrames > 10 && retreatHeight > .5f && pocket &&
+            Pos(empty).x < -1.1f && Vector2.Dot(Pos(loaded), tangent) > 2.8f,
+            $"Curved retreat did not clear (steps={retreatFrames}, height={retreatHeight:F2}, pocket={pocket}): {Pos(empty)} {Pos(loaded)}");
+        Debug.Log("PHASE6 CHECK PASS: committed retreat follows previously traversed bend and resumes through the mouth");
+        Clear();
+    }
+
+    static void RetreatCooperation(bool reverseOrder, bool sealedPassage)
+    {
+        var grid = Grid();
+        float wallLength = sealedPassage ? 20f : 4f;
+        var top = Wall(new Vector2(0, .30f), new Vector2(wallLength, .10f)).GetComponent<Collider2D>();
+        var bottom = Wall(new Vector2(0, -.30f), new Vector2(wallLength, .10f)).GetComponent<Collider2D>();
+        var left = sealedPassage ? Wall(new Vector2(-1.3f, 0), new Vector2(.1f, 1f)).GetComponent<Collider2D>() : null;
+        var right = sealedPassage ? Wall(new Vector2(1.3f, 0), new Vector2(.1f, 1f)).GetComponent<Collider2D>() : null;
+        var group = new[]
+        {
+            Ant(grid, new Vector2(-.85f, 0), Vector2.right, "FollowingScent"),
+            Ant(grid, new Vector2(-.1f, 0), Vector2.left, "FollowingScent"),
+            Ant(grid, new Vector2(.32f, 0), Vector2.left, "FollowingScent"),
+            Ant(grid, new Vector2(reverseOrder ? .85f : .75f, 0), Vector2.left, "FollowingScent")
+        };
+        var walls = sealedPassage ? new[] { top, bottom, left, right } : new[] { top, bottom };
+        foreach (var ant in group)
+        {
+            Body(ant);
+            ant.speed = 1.2f;
+        }
+        Set(group[0], "carriedFoodAmount", 1f);
+        var retreatFrames = new int[group.Length];
+        var reentering = new bool[group.Length];
+        int maxDepth = 0;
+        bool timedOut = false;
+        Physics2D.SyncTransforms();
+        for (int frame = 0; frame < 1650; frame++)
+        {
+            for (int order = 0; order < group.Length; order++)
+            {
+                int i = reverseOrder ? group.Length - 1 - order : order;
+                AntMovement ant = group[i];
+                Vector2 position = Pos(ant);
+                Vector2 heading = i == 0 ? Vector2.right : Vector2.left;
+                // Route intent leads back through the mouth after the motor
+                // relinquishes the pocket. A fixed left vector would hit its end wall.
+                if (!sealedPassage && i > 0 && (position.x > 2f && Mathf.Abs(position.y) > .055f || Mathf.Abs(position.y) > .22f) &&
+                    !(bool)Get(ant, "trafficRetreating")) reentering[i] = true;
+                if (reentering[i])
+                {
+                    Vector2 mouth = new Vector2(2.45f, 0f);
+                    if (Vector2.Distance(position, mouth) < .03f) reentering[i] = false;
+                    else if (position.x < 2.35f && Mathf.Abs(position.y) > .22f) heading = Vector2.right;
+                    else heading = (mouth - position).normalized;
+                }
+                Set(ant, "taskNavigationDirection", heading);
+                Motor(ant, heading);
+                if ((bool)Get(group[i], "trafficRetreating")) retreatFrames[i]++;
+                maxDepth = Mathf.Max(maxDepth, (int)Get(group[i], "retreatDepth"));
+                timedOut |= Get(group[i], "trafficEndReason").ToString().Contains("timed out");
+                foreach (var wall in walls)
+                    Require(Vector2.Distance(Pos(group[i]), wall.ClosestPoint(Pos(group[i]))) >= .149f,
+                        $"Retreat crossed {wall.transform.position:F3} at {Pos(ant):F3}, frame {frame}, ant {i}, {ant.TrafficStatus}");
+            }
+            for (int i = 0; i < group.Length; i++)
+            for (int j = i + 1; j < group.Length; j++)
+                Require(Vector2.Distance(Pos(group[i]), Pos(group[j])) >= .319f, "Retreat cooperation overlapped");
+            Require(group[0].CarriedFoodAmount == 1f, "Retreat lost cargo");
+            if (!sealedPassage && Pos(group[0]).x > 3f &&
+                Array.TrueForAll(group, ant => ant == group[0] || Pos(ant).x < -.75f)) break;
+        }
+        Require(retreatFrames[1] > 1 && maxDepth >= 2, "Retreat did not propagate through the queue, depth=" + maxDepth);
+        if (sealedPassage) Require(timedOut, "Impossible encounter never timed out");
+        else
+        {
+            Require(Pos(group[0]).x > 3f && Array.TrueForAll(group, ant => ant == group[0] || Pos(ant).x < -.75f),
+                "Retreat chain did not clear: " + string.Join("\n", Array.ConvertAll(group, ant => Pos(ant) + " " + ant.TrafficStatus)));
+            Require(Array.TrueForAll(group, ant => !(bool)Get(ant, "trafficRetreating") && Get(ant, "retreatSpaceRequest") == null),
+                "Successful chain left cooperation state");
+        }
+        Require(Array.TrueForAll(group, ant => Get(ant, "currentState").ToString() == "FollowingScent"), "Retreat changed tasks");
+        Debug.Log("PHASE6 CHECK PASS: " + (sealedPassage ? "bounded impossible encounter" : "retreat chain in chamber-connected passage, reverse order=" + reverseOrder));
+        Clear();
+    }
+
     static void Traffic()
     {
+        ObstructionClassification();
+        LoadedPriority();
+        FollowingQueue();
+        OpenYield();
         var grid=Grid();var a=Ant(grid,new Vector2(-2,0),Vector2.right,"FollowingScent");var b=Ant(grid,new Vector2(2,0),Vector2.left,"FollowingScent");Body(a);Body(b);Physics2D.SyncTransforms();
         bool pass=false;float lower=0,upper=0;
         for(int i=0;i<400;i++){Motor(a,Vector2.right);Motor(b,Vector2.left);pass|=(bool)Get(a,"trafficPassing");lower=Mathf.Min(lower,Pos(a).y);upper=Mathf.Max(upper,Pos(b).y);Require(Vector2.Distance(Pos(a),Pos(b))>=.319f,"Head-on overlap");}
@@ -156,6 +435,11 @@ public static class AdvancedNavigationValidation
         }
         Require(Pos(a).x>2.5f&&Pos(b).x< -2.5f,"Narrow corridor remained deadlocked: "+Pos(a)+" "+Pos(b));Debug.Log("PHASE6 CHECK PASS: one-ant-wide corridor backs out using local priority, passes at opening, resumes goals");Clear();
 
+        CurvedRetreat();
+        RetreatCooperation(false, false);
+        RetreatCooperation(true, false);
+        RetreatCooperation(false, true);
+
         grid=Grid();var nestObject=new GameObject("AdvancedTestNest");var storage=nestObject.AddComponent<NestStorage>();var nest=nestObject.AddComponent<NestScent>();nest.scentRadius=1;
         var group=new AntMovement[6];for(int i=0;i<group.Length;i++)
         {
@@ -167,7 +451,52 @@ public static class AdvancedNavigationValidation
             foreach(var ant in group)Step(ant);
             for(int i=0;i<group.Length;i++)for(int j=i+1;j<group.Length;j++)Require(Vector2.Distance(Pos(group[i]),Pos(group[j]))>=.319f,"Nest group overlapped");
         }
-        Require(storage.Sugar==6,"Congested nest did not deliver all loads: "+storage.Sugar);Debug.Log("PHASE6 CHECK PASS: six simultaneous loaded returns, safe nest congestion and all deliveries");Clear();
+        Require(storage.Sugar==6,"Congested nest did not deliver all loads: "+storage.Sugar+"\n"+
+            string.Join("\n",Array.ConvertAll(group, ant => $"{Pos(ant):F3} {Get(ant,"currentState")} {ant.TrafficStatus}")));
+        Debug.Log("PHASE6 CHECK PASS: six simultaneous loaded returns, safe nest congestion and all deliveries");Clear();
+    }
+
+    static void ReturnTrail()
+    {
+        var grid=Grid();var ant=Ant(grid,new Vector2(12.5f,.5f),Vector2.left,"Collecting");
+        var food=Food(Pos(ant));Set(food.GetComponent<FoodSource>(),"collectionTime",0f);Set(ant,"contactedFoodSource",food.GetComponent<FoodSource>());Call(ant,"CollectFood");
+        Require(Get(ant,"currentState").ToString()=="ReturningToNest"&&ant.CarriedFoodAmount==1,"Collection did not default to PI return");
+        UnityEngine.Object.DestroyImmediate(food.gameObject);
+        for(int n=0;n<200;n++){Step(ant);Require(Get(ant,"currentState").ToString()=="ReturningToNest","First ant followed its new deposits");}
+        Require(Pos(ant).x<10&&grid.FoodTrailGeneration>0,"First return failed movement/deposition");
+        Require(Vector2.Distance((Vector2)Get(ant,"homeVector"),-Pos(ant))<.001f,"Return fabricated PI");
+        float start=Pos(ant).x;UnityEngine.Object.DestroyImmediate(ant.gameObject);
+        Debug.Log("RETURN TRAIL CHECK PASS: actual collection defaults to PI; first loaded return deposits without following itself");
+
+        ant=Ant(grid,new Vector2(start+2,.5f),Vector2.right);Call(ant,"UpdateFoodTrailDetection");
+        Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail","Second outbound ant could not follow established trail");UnityEngine.Object.DestroyImmediate(ant.gameObject);
+        ant=Ant(grid,new Vector2(11.5f,.5f),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"UpdateFoodTrailDetection");
+        Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail"&&(bool)Get(ant,"trailReturningHome"),"Subsequent loaded return rejected established route");
+        Step(ant);Require(((Vector2)Get(ant,"trailHeading")).x<-.9f,"Inbound polarity wrong");
+        Debug.Log("RETURN TRAIL CHECK PASS: next outbound ant and subsequent loaded inbound ant use established route");
+
+        grid.foodTrailEvaporationRate=1;Call(grid,"EvaporateFoodTrails",1000f);grid.foodTrailEvaporationRate=0;Set(ant,"foodTrailReacquisitionTimeout",.2f);Set(ant,"trailSteeringTimer",0f);
+        for(int n=0;n<100&&Get(ant,"currentState").ToString()=="FollowingFoodTrail";n++)Step(ant);
+        Require(Get(ant,"currentState").ToString()=="ReturningToNest"&&ant.CarriedFoodAmount==1,"Lost inbound trail did not return to PI");
+        Require((float)Get(ant,"failedTrailUntil")>Time.time,"Invalid segment not suppressed");
+        Set(ant,"failedTrailUntil",Time.time-1);for(int n=0;n<100;n++){Step(ant);Require(Get(ant,"currentState").ToString()=="ReturningToNest","Self reinforcement restarted invalid inbound attempt");}
+        Debug.Log("RETURN TRAIL CHECK PASS: own reinforcement cannot mask trail loss; timeout -> PI with load and invalid-segment protection");Clear();
+
+        grid=Grid();grid.AddFoodTrailPheromone(new Vector2(1.5f,.5f),.3f);ulong snapshot=grid.FoodTrailGeneration;
+        grid.AddFoodTrailPheromone(new Vector2(1.5f,.5f),.3f);Require(grid.GetEstablishedFoodTrailStrength(new Vector2(1.5f,.5f),snapshot)>.5f,"Reinforcement invalidated established cell");
+        grid.AddFoodTrailPheromone(new Vector2(2.5f,.5f),.3f);Require(grid.GetEstablishedFoodTrailStrength(new Vector2(2.5f,.5f),snapshot)==0,"Fresh cell eligible");
+        grid.foodTrailEvaporationRate=1;Call(grid,"EvaporateFoodTrails",1000f);grid.AddFoodTrailPheromone(new Vector2(1.5f,.5f),.3f);
+        Require(grid.GetEstablishedFoodTrailStrength(new Vector2(1.5f,.5f),snapshot)==0,"Evaporated/reactivated cell reused old eligibility");
+        Debug.Log("RETURN TRAIL CHECK PASS: reinforcement retains eligibility; new and reactivated deposits are excluded");Clear();
+
+        grid=Grid();for(int x=10;x<25;x++)grid.AddFoodTrailPheromone(new Vector2(x+.5f,.5f),.6f);ant=Ant(grid,new Vector2(10.5f,.5f),Vector2.right,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"UpdateFoodTrailDetection");
+        Require(Get(ant,"currentState").ToString()=="ReturningToNest","Inbound joined only available route away from home");
+        Debug.Log("RETURN TRAIL CHECK PASS: continuous but wrong-way candidate cannot interrupt homing");Clear();
+
+        grid=Grid();grid.AddFoodTrailPheromone(new Vector2(10.5f,.5f),.6f);ant=Ant(grid,new Vector2(10.5f,.5f),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"CaptureReturnTrailSnapshot");
+        grid.AddFoodTrailPheromone(new Vector2(9.5f,.5f),.6f);grid.AddFoodTrailPheromone(new Vector2(8.5f,.5f),.6f);Call(ant,"UpdateFoodTrailDetection");
+        Require(Get(ant,"currentState").ToString()=="ReturningToNest","Fresh farther samples completed an unestablished candidate");
+        Debug.Log("RETURN TRAIL CHECK PASS: all three continuity samples must predate collection, not just the nearest cell");Clear();
     }
 
 }
