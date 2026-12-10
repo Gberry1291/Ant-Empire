@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 public sealed partial class AntExcavation
@@ -9,6 +9,7 @@ public sealed partial class AntExcavation
     private bool entranceBlinkActive,entranceReentryArmed;
     private float entranceBlinkRemaining;
     private Vector2 arrivalHeading;
+    public event System.Action<bool> EntranceBlinkChanged;
     public bool EntranceBlinkActive => entranceBlinkActive;
     public int CompletedEntranceBlinks { get; private set; }
     public Vector2 LastBlinkArrivalHeading => arrivalHeading;
@@ -24,7 +25,7 @@ public sealed partial class AntExcavation
         entranceBlinkActive=true;entranceReentryArmed=false;
         entranceBlinkRemaining=Mathf.Max(0f,entranceBlinkDuration);
         carryingDirt=false;SuccessfulDirtDeposits++;
-        Report($"Entrance blink hidden; deposited exactly one load; duration={entranceBlinkRemaining:F2}s site={rememberedWorkingPosition} memoryRevision={ExcavationMemoryRevision}");
+        EntranceBlinkChanged?.Invoke(true);
     }
     private bool TickEntranceBlink(float deltaTime)
     {
@@ -35,7 +36,7 @@ public sealed partial class AntExcavation
         LastBlinkInwardHeading=inward;
         RestoreEntranceVisuals();CompletedEntranceBlinks++;
         ChangeWorkStage(ExcavationWorkStage.ReturningToDigSite,"Entrance blink completed; inward heading synchronized");
-        Report($"Entrance blink completed={CompletedEntranceBlinks} arrivalHeading={arrivalHeading} inwardHeading={inward} site={rememberedWorkingPosition} memoryRevision={ExcavationMemoryRevision}");
+        EntranceBlinkChanged?.Invoke(false);
         return true;
     }
     private void RestoreEntranceVisuals()
@@ -49,6 +50,5 @@ public sealed partial class AntExcavation
         RestoreEntranceVisuals();
         // Deposit already happened once. Resume the return, never create a new load.
         ChangeWorkStage(ExcavationWorkStage.ReturningToDigSite,"Entrance blink cancelled; deposited load retained as delivered");
-        Report("Entrance blink cancelled; visuals restored and deposited load remains accounted for");
     }
 }

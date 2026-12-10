@@ -7,7 +7,12 @@ public sealed partial class AntExcavation
         reservedContact = default;
         Vector2 position = movement.ExcavationPosition;
         Vector2Int current = terrain.WorldToCell(position);
-        if (!terrain.IsExcavated(current) || !movement.ExcavationWorkPositionReachable(position)) return false;
+        if (!terrain.IsExcavated(current))
+        {
+            RecordWorkingStance(ExcavationRejectionReason.CurrentCellNotExcavated);
+            return false;
+        }
+        if (!CheckCurrentWorkingStance(position)) return false;
 
         float reach = movement.ExcavationRadius + diggingInteractionDistance;
         Vector2 extent = Vector2.one * reach;
@@ -17,12 +22,16 @@ public sealed partial class AntExcavation
         Vector2 contact = default;
         float bestDistance = float.PositiveInfinity;
         bool bestForward = false;
+        bool foundSolid = false;
         for (int y = min.y; y <= max.y; y++)
         for (int x = min.x; x <= max.x; x++)
         {
             var cell = new Vector2Int(x, y);
-            if (!terrain.IsSolid(cell) || terrain.Data.IsProtected(x, y) ||
-                terrain.Data.ReservationOwner(x, y) != null) continue;
+            if (!terrain.IsSolid(cell)) continue;
+            foundSolid = true;
+            if (stall != null) stall.Candidates++;
+            if (terrain.Data.IsProtected(x, y)) { RejectExcavation(ExcavationRejectionReason.Protected); continue; }
+            if (terrain.Data.ReservationOwner(x, y) != null) { RejectExcavation(ExcavationRejectionReason.ReservedByAnotherAnt); continue; }
 
             int count = terrain.Data.GetNeighbors(x, y, neighbors);
             for (int i = 0; i < count; i++)
@@ -32,7 +41,9 @@ public sealed partial class AntExcavation
                 Vector2 towardSoil = new Vector2(cell.x - open.x, cell.y - open.y);
                 bool forward = effort == null || Vector2.Dot(towardSoil, effort.Direction) >= .5f;
                 float distance = (face - position).sqrMagnitude;
-                if ((forwardOnly && !forward) || (bestForward && !forward) ||
+                if (stall != null) stall.AccessibleFaces++;
+                if (forwardOnly && !forward) { RejectExcavation(ExcavationRejectionReason.ForwardOnly); continue; }
+                if ((bestForward && !forward) ||
                     (bestForward == forward && distance >= bestDistance)) continue;
 
                 choice = cell;
@@ -43,10 +54,17 @@ public sealed partial class AntExcavation
             }
         }
 
+        if (!foundSolid) RejectExcavation(ExcavationRejectionReason.NoLocalSolidSoil);
         if (float.IsPositiveInfinity(bestDistance)) return false;
         // The selection and reservation execute synchronously on Unity's main thread.
         // A failed reservation is naturally skipped when the next local scan reads ownership.
-        if (!terrain.Data.TryReserve(choice.x, choice.y, this)) return false;
+        if (!terrain.Data.TryReserve(choice.x, choice.y, this))
+        {
+            if (stall != null) RecordReservation(choice, false);
+            RejectExcavation(ExcavationRejectionReason.ReservationFailed);
+            return false;
+        }
+        if (stall != null) RecordReservation(choice, true);
 
         reservedContact = contact;
         target = choice;
@@ -68,15 +86,15 @@ public sealed partial class AntExcavation
 
         EndLateralCommitment("immediately accessible excavation work found");
         ResetFrontSearch("Working space found");
-        Report($"Immediately accessible soil {target} reserved from {position:F3}; {selectionReason}");
         return true;
     }
 
     private bool TryExposedFace(Vector2Int cell, Vector2Int open, Vector2 position, out Vector2 face)
     {
         face = default;
-        if (!terrain.IsSolid(cell) || terrain.Data.IsProtected(cell.x, cell.y) || !terrain.IsExcavated(open))
-            return false;
+        if (!terrain.IsSolid(cell)) return RejectExcavation(ExcavationRejectionReason.NotSolidOrOutside);
+        if (terrain.Data.IsProtected(cell.x, cell.y)) return RejectExcavation(ExcavationRejectionReason.Protected);
+        if (!terrain.IsExcavated(open)) return RejectExcavation(ExcavationRejectionReason.ExposedNeighborNotOpen);
 
         Vector2 normal = new Vector2(open.x - cell.x, open.y - cell.y);
         Vector2 tangent = new Vector2(-normal.y, normal.x);
@@ -86,9 +104,11 @@ public sealed partial class AntExcavation
         face = middle + tangent * lateral;
         float radius = movement.ExcavationRadius;
         float reach = radius + diggingInteractionDistance;
-        return Vector2.Dot(position - face, normal) >= radius - .001f &&
-            (face - position).sqrMagnitude <= reach * reach &&
-            movement.ExcavationInteractionClear(position, face);
+        if (!(Vector2.Dot(position - face, normal) >= radius - .001f))
+            return RejectExcavation(ExcavationRejectionReason.FaceSideClearanceFailed);
+        if (!((face - position).sqrMagnitude <= reach * reach))
+            return RejectExcavation(ExcavationRejectionReason.InteractionOutOfRange);
+        return movement.ExcavationInteractionClear(position, face) || RejectExcavation(movement.ExcavationStanceRejection);
     }
 }
 

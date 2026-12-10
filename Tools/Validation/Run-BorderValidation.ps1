@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$UnityEditorPath = 'C:\Program Files\Unity\Hub\Editor\6000.6.4f1\Editor\Unity.exe',
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$ValidationWorkspace = 'BorderValidation',
     [switch]$TargetArrivalExperiment,
@@ -19,6 +19,7 @@ param(
     [switch]$WorldMembership,
     [switch]$AutonomousExcavation,
     [switch]$ExcavationTrafficBenchmark,
+    [switch]$ExcavationTrafficBenchmarkWithStalls,
     [switch]$ExcavationReturn,
     [ValidateSet("52", "53", "6", "return")][string]$AdvancedNavigationPhase
 )
@@ -124,12 +125,12 @@ if ($WorldMembership) {
     $validationMethod = 'WorldMembershipValidation.Run'
     $logPath = Join-Path $repositoryPath 'Temp\WorldMembershipValidation.log'
 }
-if ($AutonomousExcavation -or $ExcavationTrafficBenchmark) {
+if ($AutonomousExcavation -or $ExcavationTrafficBenchmark -or $ExcavationTrafficBenchmarkWithStalls) {
     New-Item -ItemType Directory -Path "$validationPath\Assets\Scenes" -Force | Out-Null
     Copy-Item -LiteralPath "$repositoryPath\Assets\Scenes\SampleScene.unity", "$repositoryPath\Assets\Scenes\SampleScene.unity.meta" -Destination "$validationPath\Assets\Scenes"
     Copy-Item -LiteralPath "$PSScriptRoot\AutonomousExcavationValidation.cs" -Destination "$validationPath\Assets\Editor\AutonomousExcavationValidation.cs"
-    $validationMethod = if ($ExcavationTrafficBenchmark) { 'AutonomousExcavationValidation.RunTrafficBenchmark' } else { 'AutonomousExcavationValidation.Run' }
-    $logPath = Join-Path $repositoryPath $(if ($ExcavationTrafficBenchmark) { 'Temp\ExcavationTrafficBenchmark.log' } else { 'Temp\AutonomousExcavationValidation.log' })
+    $validationMethod = if ($ExcavationTrafficBenchmarkWithStalls) { 'AutonomousExcavationValidation.RunTrafficBenchmarkWithStalls' } elseif ($ExcavationTrafficBenchmark) { 'AutonomousExcavationValidation.RunTrafficBenchmark' } else { 'AutonomousExcavationValidation.Run' }
+    $logPath = Join-Path $repositoryPath $(if ($ExcavationTrafficBenchmarkWithStalls) { 'Temp\ExcavationTrafficBenchmarkWithStalls.log' } elseif ($ExcavationTrafficBenchmark) { 'Temp\ExcavationTrafficBenchmark.log' } else { 'Temp\AutonomousExcavationValidation.log' })
 }
 if ($ExcavationReturn) {
     Copy-Item -LiteralPath "$PSScriptRoot\ExcavationReturnValidation.cs" -Destination "$validationPath\Assets\Editor\ExcavationReturnValidation.cs"

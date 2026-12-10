@@ -45,6 +45,7 @@ public sealed partial class AntExcavation
             movement.ClearTrafficManeuver("Excavation work stage changed");
         movement.EndExcavationCycleNavigation();
         workStage=next;
+        lastWorkStageReason=reason;
         if(next!=ExcavationWorkStage.ReturningToDigSite){pheromoneGuidanceActive=false;sensedExcavationRoute=0f;}
         if(next==ExcavationWorkStage.ReturningToDigSite)BeginRouteReturn();
         if(next==ExcavationWorkStage.ReturningToDigSite)cycleGoal=rememberedWorkingPosition;
@@ -52,7 +53,6 @@ public sealed partial class AntExcavation
         travelStallTime=0f;recoveryDistance=0f;recoveryAttempts=0;navigationWaitUntil=0f;
         trafficProgressGraceUsed=0f;TrafficProgressSuspended=false;
         travelProgressAnchor=movement.ExcavationPosition;
-        Report($"Work-cycle transition: {reason}; {DirtCycleStatus}");
     }
     private bool HandleDirtCycle(float deltaTime)
     {
@@ -65,9 +65,9 @@ public sealed partial class AntExcavation
         if(!transporting)return false;
         if(hasTarget)ClearTarget("Dirt transport suspends soil selection");
         if(rememberedTerrain!=terrain)
-        { ActionChanged("Dirt navigation waiting: remembered work belongs to another terrain/world");return true; }
+        { return true; }
         if(terrain.Entrance==null)
-        { ActionChanged("Dirt navigation waiting: assigned underground entrance is missing");return true; }
+        { return true; }
         bool returning=workStage==ExcavationWorkStage.ReturningToDigSite;
         if(carryingDirt&&Vector2.Distance(movement.ExcavationPosition,terrain.Entrance.position)>dirtDepositArrivalTolerance+movement.ExcavationRadius)entranceReentryArmed=true;
         cycleGoal=returning?rememberedWorkingPosition:(Vector2)terrain.Entrance.position;
@@ -90,12 +90,11 @@ public sealed partial class AntExcavation
                 ChangeWorkStage(ExcavationWorkStage.SeekingSoil,"Returned near most recent excavation area");
             }
             else if(entranceReentryArmed)BeginEntranceBlink();
-            else ActionChanged("Entrance deposit waiting: carrying journey must leave the entrance region before re-entry");
             return true; // Arrival/deposit never adds a movement in this tick.
         }
         if(workStage==ExcavationWorkStage.DepositingDirt)
             ChangeWorkStage(ExcavationWorkStage.CarryingDirt,"Entrance contact lost before deposit");
-        if(Time.time<navigationWaitUntil){ObserveReturnMode();return true;}
+        if(Time.time<navigationWaitUntil){return true;}
         if(navigationWaitUntil>0f)
         { navigationWaitUntil=0f;recoveryAttempts=0;travelStallTime=0f;travelProgressAnchor=movement.ExcavationPosition; }
         Vector2 before=movement.ExcavationPosition;
@@ -108,7 +107,7 @@ public sealed partial class AntExcavation
         else if(returning)
         {
             Vector2 direction=ReturnGuidance(deltaTime);
-            if(routeObjectiveWaiting && !movement.ExcavationTrafficSteering){travelStallTime=0f;ObserveReturnMode();return true;}
+            if(routeObjectiveWaiting && !movement.ExcavationTrafficSteering){travelStallTime=0f;return true;}
             if(routeObjectiveWaiting) direction=(immediateNavigationObjective-before).normalized;
             movement.MoveExcavationCycleGuided(immediateNavigationObjective,direction);
         }
@@ -120,7 +119,6 @@ public sealed partial class AntExcavation
             trafficProgressGraceUsed+=deltaTime;
             TrafficProgressSuspended=true;
             travelProgressAnchor=movement.ExcavationPosition;
-            if(returning)ObserveReturnMode();
             return true;
         }
         if(wasSuspended&&returning)RebaseReturnProgress();
@@ -137,13 +135,11 @@ public sealed partial class AntExcavation
         else travelStallTime+=deltaTime;
         if(travelStallTime>=Mathf.Max(.1f,dirtNavigationStallTimeout))BeginCycleRecovery("No meaningful physical movement");
         else if(returning)MeasureReturnProgress(deltaTime,physicallyMoved);
-        if(returning)ObserveReturnMode();
         return true;
     }
     internal void NotifyCycleBorderFailure(string reason) => BeginCycleRecovery("Existing border recovery: "+reason);
     private void BeginCycleRecovery(string reason)
     {
-        float blockedDuration=travelStallTime;
         movement.ClearTrafficManeuver("Excavation navigation recovery");
         routeSuppressedUntil=Time.time+5f;pheromoneGuidanceActive=false;
         if(workStage==ExcavationWorkStage.ReturningToDigSite)CoolDownFailedReturnObjective();
@@ -153,9 +149,7 @@ public sealed partial class AntExcavation
         {
             navigationWaitUntil=Time.time+5f;
             if(workStage==ExcavationWorkStage.ReturningToDigSite)
-            { lastReturnAbandonment="Recovery episode exhausted; safe waiting with destination and route retained: "+reason; FailedReturnAttempts++;Report($"Return attempt failed: reason={reason} destinationBefore={returnMemoryAtStart} destinationAfter={rememberedWorkingPosition} revisionBefore={returnMemoryRevisionAtStart} memoryRevision={ExcavationMemoryRevision} failedReturns={FailedReturnAttempts}"); }
-            ActionChanged("Dirt navigation safe wait: bounded local recovery exhausted");
-            Report($"Dirt navigation waiting: {reason}; blockedFor={blockedDuration:F2}s; goal preserved; {DirtCycleStatus}; {movement.ExcavationBlockageDiagnostic}");
+            { lastReturnAbandonment="Recovery episode exhausted; safe waiting with destination and route retained: "+reason; FailedReturnAttempts++; }
             return;
         }
         Vector2 recoveryGoal=workStage==ExcavationWorkStage.ReturningToDigSite?immediateNavigationObjective:cycleGoal;
@@ -164,7 +158,6 @@ public sealed partial class AntExcavation
         float angle=attempt==0?60f:attempt==1?-60f:180f;
         recoveryDirection=Quaternion.Euler(0,0,angle)*direction;
         recoveryDistance=Mathf.Max(.2f,movement.ExcavationRadius*3f);
-        Report($"Dirt navigation local recovery: {reason}; blockedFor={blockedDuration:F2}s; angle={angle:F0}; {DirtCycleStatus}; {movement.ExcavationBlockageDiagnostic}");
     }
     private void SuspendDirtNavigation()
     {

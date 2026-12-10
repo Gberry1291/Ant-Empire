@@ -49,7 +49,6 @@ public sealed partial class AntExcavation
         joinedEffort = joined;
         unableToParticipateSince = -1f;
         effortResult = reason;
-        Report("Excavation effort " + effort.Id + ": " + reason);
     }
 
     private void EndExcavationEffort(string reason)
@@ -63,7 +62,6 @@ public sealed partial class AntExcavation
         effort = null;
         unableToParticipateSince = -1f;
         effortResult = reason;
-        Report("Left excavation effort " + previous.Id + ": " + reason);
     }
 
     private void AdvanceExcavationEffort(Vector2Int cell, Vector2 workingPosition)

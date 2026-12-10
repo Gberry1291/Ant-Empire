@@ -1,15 +1,15 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public sealed partial class AntExcavation
 {
     [SerializeField,Range(0f,1f)] private float excavationRouteFollowingInfluence=.65f;
     [SerializeField,Min(.1f)] private float excavationRouteSensingRadius=.75f;
     private PheromoneGrid excavationRouteGrid;
-    private Vector2 routeHeading,returnLastHeading,returnMemoryAtStart;
+    private Vector2 routeHeading,returnLastHeading;
     private int returnMemoryRevisionAtStart;
-    private float routeSenseTimer,sensedExcavationRoute,routeSuppressedUntil,lastRouteReport=-100f;
+    private float routeSenseTimer,sensedExcavationRoute,routeSuppressedUntil;
     private bool pheromoneGuidanceActive,usingPersonalRoute,waypointLocallyClear,routeObjectiveWaiting;
-    private string returnFallbackReason="None";
+    private string returnFallbackReason="None", lastWaypointAdvanceReason="None";
     private Vector2 immediateNavigationObjective,pheromoneImmediateObjective;
     private int failedReturnWaypoint=-1;
     private float failedReturnWaypointUntil;
@@ -27,8 +27,8 @@ public sealed partial class AntExcavation
     }
     private void BeginRouteReturn()
     {
-        returnMemoryAtStart=rememberedWorkingPosition;returnMemoryRevisionAtStart=ExcavationMemoryRevision;
-        returnRouteCursor=routePointCount-1;ReturnWaypointsAdvanced=0;
+        returnMemoryRevisionAtStart=ExcavationMemoryRevision;
+        returnRouteCursor=routePointCount-1;ReturnWaypointsAdvanced=0;lastWaypointAdvanceReason="None";
         failedReturnWaypoint=-1;failedReturnWaypointUntil=0f;
         routeSenseTimer=0f;returnLastHeading=Vector2.zero;pheromoneGuidanceActive=false;
         immediateNavigationObjective=rememberedWorkingPosition;
@@ -36,8 +36,7 @@ public sealed partial class AntExcavation
     }
     private void AdvanceReturnWaypoint(string reason)
     {
-        int old=returnRouteCursor;returnRouteCursor--;ReturnWaypointsAdvanced++;routeSenseTimer=0f;
-        Report($"Personal route advanced: {old}->{returnRouteCursor} reason={reason} finalDestination={rememberedWorkingPosition}");
+        returnRouteCursor--;ReturnWaypointsAdvanced++;routeSenseTimer=0f;lastWaypointAdvanceReason=reason;
     }
     private Vector2 ResolvePersonalRoute()
     {
@@ -98,7 +97,7 @@ public sealed partial class AntExcavation
             pheromoneGuidanceActive=false;return personalCue;
         }
         routeSenseTimer=.15f;
-        bool wasActive=pheromoneGuidanceActive;pheromoneGuidanceActive=false;sensedExcavationRoute=0f;
+        pheromoneGuidanceActive=false;sensedExcavationRoute=0f;
         var grid=RouteGrid();float radius=Mathf.Max(.1f,excavationRouteSensingRadius);
         if(grid!=null&&Time.time>=routeSuppressedUntil&&excavationRouteFollowingInfluence>0f&&Vector2.Distance(position,rememberedWorkingPosition)>digSiteArrivalTolerance*1.5f)
         {
@@ -125,8 +124,6 @@ public sealed partial class AntExcavation
                 {pheromoneGuidanceActive=true;returnLastHeading=routeHeading;PheromoneGuidanceSamplesUsed++;}
             }
         }
-        if(wasActive!=pheromoneGuidanceActive&&Time.time-lastRouteReport>1f)
-        {lastRouteReport=Time.time;Report($"Return guidance transition: {ReturnNavigationStatus}");}
         if(pheromoneGuidanceActive&&!usingPersonalRoute)immediateNavigationObjective=pheromoneImmediateObjective=position+routeHeading*radius;
         return pheromoneGuidanceActive?routeHeading:personalCue;
     }

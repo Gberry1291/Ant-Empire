@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public partial class AntMovement
 {
@@ -313,7 +313,7 @@ public partial class AntMovement
             trafficManeuverHeading = currentDirection.sqrMagnitude > .001f ? currentDirection : trafficReference;
             trafficStart = Position;
             trafficElapsed = 0f;
-            LogTraffic($"Passing started (keep right), peer={trafficPeer.GetEntityId()}");
+            if (logTrafficEvents) LogTraffic($"Passing started (keep right), peer={trafficPeer.GetEntityId()}");
         }
 
         // Let the task reacquire its heading on its next tick after a handoff.

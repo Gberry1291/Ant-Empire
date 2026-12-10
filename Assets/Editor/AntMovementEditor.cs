@@ -1,5 +1,26 @@
-using UnityEditor;
+﻿using UnityEditor;
 using UnityEngine;
+
+[CustomEditor(typeof(AntExcavation)), CanEditMultipleObjects]
+public sealed class AntExcavationEditor : Editor
+{
+    public override bool RequiresConstantRepaint() => Application.isPlaying;
+
+    public override void OnInspectorGUI()
+    {
+        DrawDefaultInspector();
+        if (targets.Length != 1) return;
+
+        var excavation = (AntExcavation)target;
+        EditorGUILayout.Space();
+        EditorGUILayout.LabelField("Excavation Diagnostic Summary", EditorStyles.boldLabel);
+        EditorGUILayout.LabelField("Digging status", excavation.DiggingStatus);
+        EditorGUILayout.LabelField("Last rejection", excavation.LastExcavationRejection.ToString());
+        EditorGUILayout.LabelField("Suspected stall duration", $"{excavation.SuspectedStallDuration:F2} s");
+        EditorGUILayout.LabelField("Detected stalls", excavation.TotalDetectedExcavationStalls.ToString());
+        EditorGUILayout.LabelField("Last classification", excavation.LastStallClassification);
+    }
+}
 
 /// <summary>Selected-ant diagnostics only; excluded from player builds.</summary>
 [CustomEditor(typeof(AntMovement))]

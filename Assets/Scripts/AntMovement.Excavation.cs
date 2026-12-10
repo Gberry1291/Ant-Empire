@@ -9,16 +9,10 @@ public partial class AntMovement
     internal bool ExcavationTurnMadeProgress { get; private set; }
     internal float ExcavationNavigationRadius => AntFootprintRadius();
     internal float ExcavationMovementSpeed => Mathf.Max(0f,speed);
-    internal string ExcavationBlockageDiagnostic
-    {
-        get
-        {
-            Vector2 direction=desiredMovement.sqrMagnitude>.001f?desiredMovement:currentDirection;
-            float step=Mathf.Max(.001f,speed*Time.fixedDeltaTime);
-            bool terrainBlocked=ObstacleFreeDistance(direction,step,out _)<step-.00001f;
-            return $"terrainStepBlocked={terrainBlocked} nearbyAnts={nearbyAntCount} trafficYieldingFlag={trafficYielding} (flag alone does not prove ant traffic) border={isFollowingBorder} movementSpeed={speed:F2}";
-        }
-    }
+    internal Vector2 ExcavationIntendedDirection => desiredMovement;
+    internal bool ExcavationCommittedRetreat => trafficRetreating;
+    internal bool ExcavationWaitingForPeer => trafficYielding || trafficFollowingPeer != null;
+    internal string ExcavationTrafficMode => TrafficMode;
 
     internal Vector2 ExcavationCurrentHeading => currentDirection;
     internal bool ExcavationFollowingBorder => isFollowingBorder;
@@ -29,7 +23,6 @@ public partial class AntMovement
         if(excavationTravelActive&&isFollowingBorder&&(goal-excavationTravelGoal).sqrMagnitude>.0001f)
         {
             borderGoalCheckTime=borderClearTime=0f;
-            excavationController.ReportImmediateObjectiveTransition(excavationTravelGoal,goal);
         }
         excavationTravelActive=true;excavationTravelGoal=goal;
     }
@@ -99,7 +92,6 @@ public partial class AntMovement
         }
     }
     internal string ExcavationStanceFailure { get; private set; } = "None";
-    internal int ExcavationControllerKey => (int)currentState | (isFollowingBorder ? 256 : 0) | (visualNavigationActive ? 512 : 0) | (investigationActive ? 1024 : 0) | (excavationController != null && excavationController.ControlsMovement ? 2048 : 0);
     internal string ExcavationNavigationSnapshot => $"behavior={currentState} controller={(excavationController != null && excavationController.ControlsMovement ? "DigMode" : visualNavigationActive ? "Visual" : investigationActive ? "ScentInvestigation" : isFollowingBorder ? "FollowingBorder" : "Normal behavior steering")} border={isFollowingBorder} trafficPassing={trafficPassing} trafficYielding={trafficYielding} homeEstimate={homeVector.magnitude:F2} explorationDistance={Vector2.Distance(Position,nestPosition):F2}/{maxExplorationDistance:F2} returningFrustrated={returningFrustrated} searchFailures={failures} persistentDistance={searchDistance:F2}/{persistentDistanceLimit:F2}";
     private void RecordDigNavigationTrigger(string reason, bool returningHome)
     { if (excavationController != null) excavationController.NavigationTriggered(reason, returningHome); }
@@ -234,6 +226,7 @@ public partial class AntMovement
         float distance = delta.magnitude;
         float radius = ExcavationRadius;
         terrainBlocked = !CheckExcavationStance(point, false, terrainOnly: true);
+        excavationController?.ObserveExcavationSearchStance(ExcavationStanceRejection);
         antBlocked = !GatherNearbyAnts(distance, radius);
         if (antBlocked || distance < .00001f) return !antBlocked && !terrainBlocked;
 

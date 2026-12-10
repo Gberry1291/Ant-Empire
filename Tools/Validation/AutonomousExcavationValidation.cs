@@ -12,24 +12,20 @@ public static class AutonomousExcavationValidation
 {
     const BindingFlags F=BindingFlags.Instance|BindingFlags.NonPublic;
     static IEnumerator routine;
-    static readonly List<string> diagnosticLogs=new List<string>();
     static AntExcavation watchedBlinkAnt;
     static AntMovement blinkConcurrentActor;static Vector2 blinkConcurrentPosition;
     static float blinkStartedAt;static Vector2 blinkPosition,blinkMemory;static Scene blinkScene;static int observedBlinks;static string blinkFailure;
-    static void Capture(string message,string trace,LogType type)
+    static void ObserveBlink(bool started)
     {
-        if(!message.StartsWith("[DigDiagnostic"))return;
-        diagnosticLogs.Add(message);
-        if(watchedBlinkAnt==null)return;
         var ant=watchedBlinkAnt;var actor=ant.GetComponent<AntMovement>();var body=actor.GetComponent<Rigidbody2D>();var sprite=actor.GetComponent<SpriteRenderer>();
-        if(message.Contains("Entrance blink hidden;"))
+        if(started)
         {
             if(observedBlinks==0&&blinkConcurrentActor!=null)blinkConcurrentPosition=blinkConcurrentActor.GetComponent<Rigidbody2D>().position;
             blinkStartedAt=Time.time;blinkPosition=body.position;blinkMemory=ant.RememberedExcavationPosition;blinkScene=ant.gameObject.scene;
             if(sprite==null||sprite.enabled||ant.CarryingDirt||!ant.EntranceBlinkActive)blinkFailure="Blink did not hide visuals / clear one load";
             if(observedBlinks==0){var manager=UnityEngine.Object.FindAnyObjectByType<WorldLayerManager>();int selected=manager.SelectedLayer.LevelId;manager.SelectLevel(-1);manager.SelectLevel(0);manager.SelectLevel(selected);if(sprite.enabled)blinkFailure="World switching exposed blinking ant";}
         }
-        if(message.Contains("Entrance blink completed="))
+        else
         {
             observedBlinks++;
             if(observedBlinks==1&&blinkConcurrentActor!=null&&Vector2.Distance(blinkConcurrentPosition,blinkConcurrentActor.GetComponent<Rigidbody2D>().position)<.001f)blinkFailure="Other world simulation did not move during blink";
@@ -47,6 +43,11 @@ public static class AutonomousExcavationValidation
         SessionState.SetBool("DigTrafficBenchmark", true);
         EditorApplication.EnterPlaymode();
     }
+    public static void RunTrafficBenchmarkWithStalls()
+    {
+        SessionState.SetBool("DigTrafficBenchmarkStalls", true);
+        RunTrafficBenchmark();
+    }
     static void Set(object o,string n,object v)=>o.GetType().GetField(n,F).SetValue(o,v);
     static object Call(object o,string n,params object[] a)=>o.GetType().GetMethod(n,F).Invoke(o,a);
     static void Check(bool b,string m){if(!b)throw new Exception(m);}
@@ -57,7 +58,9 @@ public static class AutonomousExcavationValidation
         if (routine == null && SessionState.GetBool("DigTrafficBenchmark", false))
         {
             SessionState.SetBool("DigTrafficBenchmark", false);
-            routine = TrafficBenchmark();
+            bool logStalls = SessionState.GetBool("DigTrafficBenchmarkStalls", false);
+            SessionState.SetBool("DigTrafficBenchmarkStalls", false);
+            routine = TrafficBenchmark(logStalls);
         }
         if(routine==null)return;
         try{if(!routine.MoveNext()){routine=null;EditorApplication.Exit(0);}}
@@ -71,7 +74,7 @@ public static class AutonomousExcavationValidation
     {
         var o=Child(w,"DigTest ant",p);o.layer=3;var c=o.AddComponent<CircleCollider2D>();c.radius=.15f;
         var a=o.AddComponent<AntMovement>();a.enabled=false;Set(a,"currentDirection",direction);
-        var d=o.AddComponent<AntExcavation>();Set(d,"logExcavationEvents",true);d.DigMode=true;Physics2D.SyncTransforms();return d;
+        var d=o.AddComponent<AntExcavation>();d.DigMode=true;Physics2D.SyncTransforms();return d;
     }
     static void ValidateFiveWorkers()
     {
@@ -95,6 +98,7 @@ public static class AutonomousExcavationValidation
         {
             AntExcavation ant = workers[i] = Ant(world, new Vector2(1.81f, .25f + rowOffsets[i]*.5f), Vector2.right);
             Set(ant, "excavationDuration", .05f);
+            Set(ant, "logExcavationStalls", true);
         }
         // Select with all bodies present before allowing any worker to finish a cell.
         foreach (var ant in workers)
@@ -110,7 +114,7 @@ public static class AutonomousExcavationValidation
         foreach (var ant in workers)
         {
             ant.TryHandleFixedStep(.1f);
-            Check(ant.SuccessfulExcavations == 1 && ant.CarryingDirt,
+            Check(ant.SuccessfulExcavations == 1 && ant.CarryingDirt && ant.TotalDetectedExcavationStalls == 0,
                 "Five-worker fixture did not complete one owned load per worker");
         }
         Debug.Log($"EXCAVATION CHECK PASS: five participants independently completed {selectedCells.Count} cells; observed lateral span between cell centers={(lastRow-firstRow)*terrain.CellSize:F2} world units");
@@ -215,8 +219,9 @@ public static class AutonomousExcavationValidation
         }
         if (narrow)
         {
+            Set(returning, "logExcavationStalls", true);
             var waitingPosition = returning.GetComponent<Rigidbody2D>().position;
-            for (int step = 0; step < 35; step++)
+            for (int step = 0; step < 125; step++)
             {
                 returning.TryHandleFixedStep(.02f);
                 Physics2D.SyncTransforms();
@@ -224,6 +229,7 @@ public static class AutonomousExcavationValidation
             Check(!returning.HasDiggingTarget && returning.DiggingStatus.Contains("waiting for working space") &&
                 Vector2.Distance(waitingPosition, returning.GetComponent<Rigidbody2D>().position) < .001f,
                 "Narrow front did not settle into waiting: " + returning.ExcavationDiagnosticStatus);
+            Check(returning.TotalDetectedExcavationStalls == 0, "Ordinary narrow-front waiting triggered a stall warning");
             leader.DigMode = false;
             leader.gameObject.SetActive(false);
             Physics2D.SyncTransforms();
@@ -375,7 +381,7 @@ public static class AutonomousExcavationValidation
         UnityEngine.Object.DestroyImmediate(world.gameObject);
     }
 
-    static IEnumerator TrafficBenchmark()
+    static IEnumerator TrafficBenchmark(bool logStalls)
     {
         const string scenePath = "Assets/Scenes/SampleScene.unity";
         const float duration = 40f;
@@ -413,11 +419,12 @@ public static class AutonomousExcavationValidation
             var previousPosition = new Vector2[population];
             var stoppedSeconds = new float[population];
             var lastDirection = new int[population];
-            int passes = 0, retreats = 0, timeouts = 0;
+            int passes = 0, retreats = 0, timeouts = 0, stallWarnings = 0;
             int directionChanges = 0, prolongedStalls = 0, peakDigging = 0;
             float searchingSeconds = 0f, waitingSeconds = 0f;
             Application.LogCallback countEvents = (message, stack, type) =>
             {
+                if (type == LogType.Warning && message.StartsWith("[ExcavationStall]")) stallWarnings++;
                 if (!message.StartsWith("[Traffic ant=")) return;
                 if (message.Contains("Passing peer cleared")) passes++;
                 if (message.Contains("Retreat peer passed")) retreats++;
@@ -431,8 +438,8 @@ public static class AutonomousExcavationValidation
                 actor.transform.position = new Vector3(offsets[i].x, offsets[i].y, template.transform.position.z);
                 motors[i] = actor.GetComponent<AntMovement>();
                 Set(motors[i], "logTrafficEvents", true);
+                Set(actor, "logExcavationStalls", logStalls);
                 Set(motors[i], "currentDirection", Vector2.right);
-                Set(actor, "logExcavationEvents", false);
                 actor.DigMode = true;
                 actor.gameObject.SetActive(true);
                 previousPosition[i] = actor.GetComponent<Rigidbody2D>().position;
@@ -506,8 +513,9 @@ public static class AutonomousExcavationValidation
                 recoveries += (int)recoveriesField.GetValue(worker);
                 Check(worker.SuccessfulExcavations - worker.SuccessfulDirtDeposits is 0 or 1, "Benchmark cargo accounting failed");
             }
+            Check((logStalls && population > 1) || stallWarnings == 0, "Unexpected stall warning in the benchmark");
             float minutes = (previous - start) / 60f;
-            Debug.Log($"EXCAVATION CHECK PASS: traffic benchmark ants={population} duration={previous - start:F2}s " +
+            Debug.Log($"EXCAVATION CHECK PASS: traffic benchmark ants={population} duration={previous - start:F2}s stall-diagnostics={logStalls} stall-warnings={stallWarnings} " +
                 $"cells/min={cells / minutes:F1} deliveries/min={deposits / minutes:F1} " +
                 $"carry-to-deposit={(deliverySamples > 0 ? (totalCarrySeconds / deliverySamples).ToString("F2") : "n/a")}s " +
                 $"following-ant-seconds={following:F2} blocked-ant-seconds={antBlocked:F2} " +
@@ -519,9 +527,85 @@ public static class AutonomousExcavationValidation
         }
     }
 
+    static void ValidateStallDiagnostics()
+    {
+        var world = World(-12);
+        var terrain = FrontTerrain(world, new Vector2Int(6, 6));
+        var position = new Vector2(1.42f, .25f); // Center is open, but the footprint crosses the 1.5 wall.
+        var ant = Ant(world, position, Vector2.right);
+        var body = ant.GetComponent<Rigidbody2D>();
+        var motor = ant.GetComponent<AntMovement>();
+        var warnings = new List<string>();
+        Application.LogCallback capture = (message, trace, type) =>
+        {
+            if (type == LogType.Warning && message.StartsWith("[ExcavationStall]")) warnings.Add(message);
+        };
+        Application.logMessageReceived += capture;
+        try
+        {
+            for (int i = 0; i < 150; i++) ant.TryHandleFixedStep(.02f);
+            Check(warnings.Count == 0 && typeof(AntExcavation).GetField("stall", F).GetValue(ant) == null,
+                "Disabled stall diagnostics collected history or logged");
+            Vector2 disabledPosition = body.position;
+            Set(ant, "logExcavationStalls", true);
+            for (int i = 0; i < 750; i++) ant.TryHandleFixedStep(.02f);
+            Check(body.position == disabledPosition && !ant.HasDiggingTarget,
+                "Diagnostics changed invalid-stance movement or reservation decisions");
+            Check(warnings.Count == 1 && warnings[0].Contains("Terrain stance rejection") &&
+                warnings[0].Contains("CurrentFootprintBlocked") && warnings[0].Contains("Successful: 0") &&
+                warnings[0].Contains("RECENT HISTORY"), "Invalid stance diagnosis or repeat suppression failed");
+
+            // Inject observations to isolate reservation and rotation evidence from actual digging behavior.
+            Vector2Int cell = terrain.WorldToCell(new Vector2(1.75f, .25f));
+            Call(ant, "BeginStallStep", .02f);
+            Call(ant, "RecordReservation", cell, false);
+            Call(ant, "ObserveStallStep", false);
+            Check(warnings.Count == 2 && warnings[1].Contains("Successful: 0 | Failed: 1"),
+                "New evidence after cooldown did not distinguish a failed reservation attempt");
+            Check(ant.TotalDetectedExcavationStalls == 1, "Same episode was counted twice");
+
+            Call(ant, "EndStallObservation");
+            Set(ant, "target", cell);
+            for (int i = 0; i < 120; i++)
+            {
+                Call(ant, "BeginStallStep", .02f);
+                if (i % 20 == 0)
+                {
+                    Call(ant, "RecordReservation", cell, true);
+                    Call(ant, "RecordStallRelease", "Validation commitment loss");
+                }
+                Set(motor, "currentDirection", i % 2 == 0 ? Vector2.right : new Vector2(.98f, .2f).normalized);
+                Call(ant, "ObserveStallStep", false);
+            }
+            Check(warnings.Count == 3 && warnings[2].Contains("Reservation instability") &&
+                !warnings[2].Contains("Same cell reacquired: 0") && warnings[2].Contains("Validation commitment loss") &&
+                warnings[2].Contains("Positional oscillation: False | Rotational oscillation: True"),
+                "Reservation loss or rotational evidence was not distinguished");
+
+            Call(ant, "EndStallObservation");
+            Set(motor, "currentDirection", Vector2.right);
+            for (int i = 0; i < 120; i++)
+            {
+                Call(ant, "BeginStallStep", .02f);
+                Call(ant, "RecordWorkingStance", ExcavationRejectionReason.CurrentFootprintBlocked);
+                body.position = position + Vector2.right * (i % 2 == 0 ? .01f : 0f);
+                Call(ant, "ObserveStallStep", false);
+            }
+            Check(warnings.Count == 4 &&
+                warnings[3].Contains("Positional oscillation: True | Rotational oscillation: False"),
+                "Position oscillation was not distinguished from heading oscillation");
+            Debug.Log("EXCAVATION CHECK PASS: stall opt-in, invalid stance, repeat suppression, reservation churn and separate oscillation metrics");
+        }
+        finally
+        {
+            Application.logMessageReceived -= capture;
+            UnityEngine.Object.DestroyImmediate(world.gameObject);
+        }
+    }
+
     static IEnumerator Tests()
     {
-        Application.logMessageReceived+=Capture;
+        ValidateStallDiagnostics();
         ValidateFiveWorkers();
         ValidateLateralFront(false, false, 2);
         ValidateLateralFront(false, true, 4);
@@ -655,13 +739,21 @@ public static class AutonomousExcavationValidation
         parked.DigMode=false;Check(!parked.IsDigging&&parked.TargetTerrain==null&&!parked.TryHandleFixedStep(.1f),"Disabling mode retained target/action");
         parked.DigMode=true;Set(parked.GetComponent<AntMovement>(),"carriedFoodAmount",1f);Check(!parked.TryHandleFixedStep(.1f),"Loaded ant dug");
         var surface=World(0);var top=Ant(surface,new Vector2(-1.31f,.25f),Vector2.left);Check(!top.TryHandleFixedStep(.1f)&&!top.IsDigging,"Surface ant entered Dig Mode");
-        Call(top.GetComponent<AntMovement>(),"CheckHomeArrival",Vector2.zero);
-        Call(top.GetComponent<AntMovement>(),"AbandonSearch");
-        var testGrid=Child(surface,"Diagnostic grid",new Vector2(-10,-10)).AddComponent<PheromoneGrid>();Set(top.GetComponent<AntMovement>(),"pheromoneGrid",testGrid);
-        Call(top.GetComponent<AntMovement>(),"IsExplorationStepAllowed",Vector2.zero,new Vector2(50,50));
-        Check(diagnosticLogs.Exists(m=>m.Contains("CheckHomeArrival: estimated home vector exhausted"))&&diagnosticLogs.Exists(m=>m.Contains("AbandonSearch:"))&&diagnosticLogs.Exists(m=>m.Contains("maximum exploration distance")),"Navigation-trigger diagnostic missing");
-        Check(diagnosticLogs.Exists(m=>m.Contains("Immediately accessible soil")&&m.Contains("reserved from"))&&diagnosticLogs.Exists(m=>m.Contains("Target released")&&m.Contains("Target excavated"))&&diagnosticLogs.Exists(m=>m.Contains("Dig Mode control ended")&&m.Contains("digMode=False")),"Selection/release/mode context missing");
-        Debug.Log("EXCAVATION CHECK PASS: reservation, release, mode changes and home/exploration triggers captured");
+        foreach (string trigger in new[] { "CheckHomeArrival", "AbandonSearch", "maximum exploration distance" })
+        {
+            var motor = top.GetComponent<AntMovement>();
+            if (trigger == "CheckHomeArrival") Call(motor, trigger, Vector2.zero);
+            else if (trigger == "AbandonSearch") Call(motor, trigger);
+            else
+            {
+                var testGrid = Child(surface, "Diagnostic grid", new Vector2(-10,-10)).AddComponent<PheromoneGrid>();
+                Set(motor, "pheromoneGrid", testGrid);
+                Call(motor, "IsExplorationStepAllowed", Vector2.zero, new Vector2(50,50));
+            }
+            Check(top.ExcavationDiagnosticStatus.Contains("Last navigation trigger: ") &&
+                top.ExcavationDiagnosticStatus.Contains(trigger), "Navigation-trigger diagnostic missing: " + trigger);
+        }
+        Debug.Log("EXCAVATION CHECK PASS: home and exploration triggers retained in Inspector diagnostics");
         var far = Ant(world, Vector2.zero, Vector2.right);
         var farBody = far.GetComponent<Rigidbody2D>();
         Check(far.TryHandleFixedStep(.02f) && !far.HasDiggingTarget && farBody.position.x > 0f,
@@ -738,7 +830,8 @@ public static class AutonomousExcavationValidation
         var blinkManager=UnityEngine.Object.FindAnyObjectByType<WorldLayerManager>();var surfaceWorld=blinkManager.Layers[0];
         var concurrentObject=Child(surfaceWorld,"Blink background simulation probe",new Vector2(15,15));concurrentObject.layer=3;concurrentObject.AddComponent<CircleCollider2D>().radius=.1f;
         blinkConcurrentActor=concurrentObject.AddComponent<AntMovement>();var concurrentState=typeof(AntMovement).GetField("currentState",F);concurrentState.SetValue(blinkConcurrentActor,Enum.Parse(concurrentState.FieldType,"ReturningToNest"));
-        watchedBlinkAnt=authored;var hiddenChild=new GameObject("Originally hidden visual");hiddenChild.transform.SetParent(actualAnt.transform,false);hiddenChild.AddComponent<SpriteRenderer>().enabled=false;
+        watchedBlinkAnt=authored;authored.EntranceBlinkChanged+=ObserveBlink;var hiddenChild=new GameObject("Originally hidden visual");hiddenChild.transform.SetParent(actualAnt.transform,false);hiddenChild.AddComponent<SpriteRenderer>().enabled=false;
+        Set(authored, "logExcavationStalls", true);
         authored.DigMode=true;float deadline=Time.realtimeSinceStartup+5;while(!authored.IsDigging&&Time.realtimeSinceStartup<deadline)yield return null;Check(authored.IsDigging,"Saved ant did not start in real FixedUpdate");
         Vector2 position=actualBody.position;var soil=authored.TargetTerrain;var chosen=authored.TargetCell;deadline=Time.realtimeSinceStartup+5;
         while(soil.IsSolid(chosen)&&Time.realtimeSinceStartup<deadline){Check(Vector2.Distance(actualBody.position,position)<.001f,"Real FixedUpdate moved working ant");yield return null;}
@@ -788,9 +881,7 @@ public static class AutonomousExcavationValidation
         Time.timeScale=oldTimeScale;
         Check(authored.SuccessfulDigSiteReturns>=requiredReturns&&blinkFailure==null,"Twenty repeated route/blink journeys failed: "+authored.DirtCycleStatus+" "+blinkFailure);
         Check((int)typeof(AntExcavation).GetField("routePointCount",F).GetValue(authored)<=64,"Personal route history grew without bound");
-        string authoredLogPrefix = $"[DigDiagnostic ant={authored.GetEntityId()} ";
-        Check(!diagnosticLogs.Exists(message => message.StartsWith(authoredLogPrefix) &&
-            message.Contains("Forward blocked by another ant")), "Lone worker unexpectedly encountered ant traffic");
+        Check(authored.TotalDetectedExcavationStalls == 0, "Lone worker generated a stall warning during ordinary hauling");
         Debug.Log("EXCAVATION CHECK PASS: twenty additional accelerated fixed-step hauling/blink/return journeys preserve memory, load accounting, renderer state and physical safety without ant obstruction");
         int third=authored.SuccessfulExcavations;deadline=Time.realtimeSinceStartup+5;
         while(authored.SuccessfulExcavations==third&&Time.realtimeSinceStartup<deadline)yield return null;
@@ -811,7 +902,7 @@ public static class AutonomousExcavationValidation
         Check(!authored.EntranceBlinkActive&&actualAnt.GetComponent<SpriteRenderer>().enabled&&!hiddenChild.GetComponent<SpriteRenderer>().enabled&&authored.CompletedEntranceBlinks==blinksBeforeCancel&&!authored.CarryingDirt,"Cancelled blink left hidden visuals or duplicated a load");
         authored.DigMode=false;Check(authored.WorkStage==AntExcavation.ExcavationWorkStage.ReturningToDigSite&&authored.RememberedExcavationPosition==blinkMemory,"Mode pause discarded return intent or excavation memory");
         int depositsAfterCancel=authored.SuccessfulDirtDeposits;Call(authored,"BeginEntranceBlink");Check(!authored.EntranceBlinkActive&&authored.SuccessfulDirtDeposits==depositsAfterCancel,"Entrance re-entry blinked/deposited without a new load");
-        watchedBlinkAnt=null;
+        authored.EntranceBlinkChanged-=ObserveBlink;watchedBlinkAnt=null;
         Debug.Log("EXCAVATION CHECK PASS: blink cancellation restores original visibility and preserves deposited-load accounting");
         // Simulate the serialized checkbox changing, rather than only exercising the property setter.
         Set(authored,"digMode",false);deadline=Time.realtimeSinceStartup+2;
@@ -823,7 +914,6 @@ public static class AutonomousExcavationValidation
         var manager=UnityEngine.Object.FindAnyObjectByType<WorldLayerManager>();manager.SelectLevel(-1);yield return null;Canvas.ForceUpdateCanvases();
         var tool=soil.GetComponent<ManualExcavationTool>();var manualCell=soil.WorldToCell(new Vector2(3.75f,.25f));var screen=Camera.main.WorldToScreenPoint(soil.CellToWorldCenter(manualCell));int oldRevision=soil.CollisionRevision;var neighbor=manualCell+Vector2Int.right;
         Check(tool.TryExcavateScreen(screen)&&soil.IsExcavated(manualCell)&&soil.CollisionRevision==oldRevision+1&&soil.IsSolid(neighbor),"Existing manual click tool failed");
-        Application.logMessageReceived-=Capture;
         Debug.Log("EXCAVATION CHECK PASS: saved checkbox toggles, real FixedUpdate work continues across tiles, Inspector disable resumes movement, manual click/collision update preserved");
     }
 }

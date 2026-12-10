@@ -1,4 +1,4 @@
-%YAML 1.1
+﻿%YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
 --- !u!29 &1
 OcclusionCullingSettings:
@@ -644,7 +644,6 @@ MonoBehaviour:
   activeSniffThreshold: 0.02
   sensoryInvestigationTimeout: 6
   showActiveSniffRadius: 0
-  logSensoryEvents: 0
   passingCommitmentDuration: 2
   sameDirectionFollowingDistance: 0.35
   preferredTrafficLaneOffset: 0.2
@@ -679,14 +678,14 @@ MonoBehaviour:
   visionRadius: 1.25
   visionCheckInterval: 0.1
   showVisionRadius: 1
-  logVisionEvents: 1
+  logVisionEvents: 0
   debugNavigationEvents: 0
   navigationEventLogLimit: 200
   navigationDirectionEventAngle: 45
   foodTrailDetectionRadius: 1.5
   foodTrailDetectionThreshold: 0.05
   foodTrailDetectionInterval: 0.4
-  logFoodTrailDetection: 1
+  logFoodTrailDetection: 0
   foodTrailInitialHomeInfluence: 6
   foodTrailHomeInfluence: 0.35
   foodTrailDirectionalPersistence: 2.5
@@ -1165,7 +1164,6 @@ MonoBehaviour:
   excavationDuration: 3
   diggingInteractionDistance: 0.2
   excavationSafetyMargin: 0.005
-  logExcavationEvents: 1
 --- !u!114 &1580610309
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1258,7 +1256,6 @@ MonoBehaviour:
   activeSniffThreshold: 0.02
   sensoryInvestigationTimeout: 6
   showActiveSniffRadius: 0
-  logSensoryEvents: 0
   passingCommitmentDuration: 2
   sameDirectionFollowingDistance: 0.35
   preferredTrafficLaneOffset: 0.2
@@ -1293,14 +1290,14 @@ MonoBehaviour:
   visionRadius: 1.25
   visionCheckInterval: 0.1
   showVisionRadius: 1
-  logVisionEvents: 1
+  logVisionEvents: 0
   debugNavigationEvents: 0
   navigationEventLogLimit: 200
   navigationDirectionEventAngle: 45
   foodTrailDetectionRadius: 1.5
   foodTrailDetectionThreshold: 0.05
   foodTrailDetectionInterval: 0.4
-  logFoodTrailDetection: 1
+  logFoodTrailDetection: 0
   foodTrailInitialHomeInfluence: 6
   foodTrailHomeInfluence: 0.35
   foodTrailDirectionalPersistence: 2.5
@@ -1635,7 +1632,6 @@ MonoBehaviour:
   excavationDuration: 3
   diggingInteractionDistance: 0.2
   excavationSafetyMargin: 0.005
-  logExcavationEvents: 1
 --- !u!114 &1673450752
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1728,7 +1724,6 @@ MonoBehaviour:
   activeSniffThreshold: 0.02
   sensoryInvestigationTimeout: 6
   showActiveSniffRadius: 0
-  logSensoryEvents: 0
   passingCommitmentDuration: 2
   sameDirectionFollowingDistance: 0.35
   preferredTrafficLaneOffset: 0.2
@@ -1763,14 +1758,14 @@ MonoBehaviour:
   visionRadius: 1.25
   visionCheckInterval: 0.1
   showVisionRadius: 1
-  logVisionEvents: 1
+  logVisionEvents: 0
   debugNavigationEvents: 0
   navigationEventLogLimit: 200
   navigationDirectionEventAngle: 45
   foodTrailDetectionRadius: 1.5
   foodTrailDetectionThreshold: 0.05
   foodTrailDetectionInterval: 0.4
-  logFoodTrailDetection: 1
+  logFoodTrailDetection: 0
   foodTrailInitialHomeInfluence: 6
   foodTrailHomeInfluence: 0.35
   foodTrailDirectionalPersistence: 2.5
@@ -2382,7 +2377,6 @@ MonoBehaviour:
   excavationDuration: 3
   diggingInteractionDistance: 0.2
   excavationSafetyMargin: 0.005
-  logExcavationEvents: 1
 --- !u!1 &1908897178
 GameObject:
   m_ObjectHideFlags: 0
@@ -2446,7 +2440,6 @@ MonoBehaviour:
   excavationDuration: 3
   diggingInteractionDistance: 0.2
   excavationSafetyMargin: 0.005
-  logExcavationEvents: 1
 --- !u!114 &1908897181
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -2539,7 +2532,6 @@ MonoBehaviour:
   activeSniffThreshold: 0.02
   sensoryInvestigationTimeout: 6
   showActiveSniffRadius: 0
-  logSensoryEvents: 0
   passingCommitmentDuration: 2
   sameDirectionFollowingDistance: 0.35
   preferredTrafficLaneOffset: 0.2
@@ -2574,14 +2566,14 @@ MonoBehaviour:
   visionRadius: 1.25
   visionCheckInterval: 0.1
   showVisionRadius: 1
-  logVisionEvents: 1
+  logVisionEvents: 0
   debugNavigationEvents: 0
   navigationEventLogLimit: 200
   navigationDirectionEventAngle: 45
   foodTrailDetectionRadius: 1.5
   foodTrailDetectionThreshold: 0.05
   foodTrailDetectionInterval: 0.4
-  logFoodTrailDetection: 1
+  logFoodTrailDetection: 0
   foodTrailInitialHomeInfluence: 6
   foodTrailHomeInfluence: 0.35
   foodTrailDirectionalPersistence: 2.5

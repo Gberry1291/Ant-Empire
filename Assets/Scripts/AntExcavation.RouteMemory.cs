@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -68,7 +68,6 @@ public sealed partial class AntExcavation
                 carriedRoutePoints[routePointCount-1]=point;
                 carriedRouteLinks[routePointCount-1]=movement.ExcavationNavigationSegmentClear(carriedRoutePoints[routePointCount-2],point);
                 RouteRepresentationTruncated=true;RouteDiscardedPoints++;
-                if(RouteDiscardedPoints==1||RouteDiscardedPoints%16==0)Report($"Route memory budget exceeded: origin retained, latest endpoint retained, interior detail lost; completeRouteAvailable=False raw={RouteRawSamples} discarded={RouteDiscardedPoints}");
                 return;
             }
         }
@@ -76,14 +75,12 @@ public sealed partial class AntExcavation
         carriedRoutePoints[routePointCount]=point;carriedRouteLinks[routePointCount]=link;routePointCount++;
         if(!link)
         {
-            if(!RouteRepresentationTruncated)Report("Recorded route segment cannot be certified for the navigation footprint; representation contains an explicit gap");
             RouteRepresentationTruncated=true;
         }
     }
     private void FinishCarriedRoute(Vector2 endpoint)
     {
         if(routePointCount>0)AddPersonalRoutePoint(endpoint);
-        Report($"Carrying route finalized: rawSamples={RouteRawSamples} stored={routePointCount}/{RouteMemoryCapacity} distance={carriedRouteDistance:F2}m compressionOperations={RouteCompressionOperations} saturationEvents={RouteSaturationEvents} discardedPoints={RouteDiscardedPoints} truncated={RouteRepresentationTruncated} originRepresented={RouteOriginRepresented}");
     }
     private void DepositCarriedRoute(Vector2 from,Vector2 to)
     {

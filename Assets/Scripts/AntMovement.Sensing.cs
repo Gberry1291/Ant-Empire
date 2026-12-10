@@ -1,4 +1,4 @@
-using UnityEngine;
+﻿using UnityEngine;
 
 public partial class AntMovement
 {
@@ -8,7 +8,6 @@ public partial class AntMovement
     [SerializeField, Min(.0001f)] private float activeSniffThreshold = .02f;
     [SerializeField, Min(.1f)] private float sensoryInvestigationTimeout = 6f;
     [SerializeField] private bool showActiveSniffRadius;
-    [SerializeField] private bool logSensoryEvents;
     private readonly ActiveSniffSensor activeSniffSensor = new ActiveSniffSensor();
     private enum SensoryChannel { Food, Nest, Trail }
     private SensoryChannel investigationChannel;
@@ -60,7 +59,6 @@ public partial class AntMovement
         investigationFoodScent = channel == SensoryChannel.Food ? activeSniffSensor.DetectedFoodScent : null;
         investigationDirection = direction;
         investigationElapsed = investigationTravel = 0f;
-        if (logSensoryEvents) Debug.Log($"[Sniff ant={GetEntityId()}] investigating {channel}, sampled strength={strength:F3}", this);
     }
 
     void StopScentInvestigation(bool failed)
@@ -74,7 +72,6 @@ public partial class AntMovement
             failedInvestigationDirection = investigationDirection;
             failedInvestigationUntil = Time.time + activeSniffInterval * 2f;
         }
-        if (logSensoryEvents) Debug.Log($"[Sniff ant={GetEntityId()}] investigation {(failed ? "expired" : "completed")}", this);
     }
 
     void CommitFoodInvestigationToBorder()

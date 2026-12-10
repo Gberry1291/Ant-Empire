@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 [RequireComponent(typeof(Rigidbody2D), typeof(WorldLayerMember))]
@@ -47,7 +47,7 @@ public partial class AntMovement : MonoBehaviour
     [SerializeField, Min(0f)] private float visionRadius = 1.25f;
     [SerializeField, Min(.02f)] private float visionCheckInterval = .1f;
     [SerializeField] private bool showVisionRadius = true;
-    [SerializeField] private bool logVisionEvents = true;
+    [SerializeField] private bool logVisionEvents;
     private readonly ShortRangeVision visionSensor = new ShortRangeVision();
     private enum VisualTargetKind { None, Food, Nest }
     private VisualTargetKind visualTargetKind;
@@ -455,7 +455,9 @@ public partial class AntMovement : MonoBehaviour
             else nearbyAntRadii[index] = Mathf.Max(nearbyAntRadii[index], radius);
         }
         // A saturated query cannot certify safety; yield rather than ignore unseen peers.
-        return count < nearbyAntColliders.Length;
+        bool complete = count < nearbyAntColliders.Length;
+        excavationController?.ObserveExcavationPeerQuery(complete ? nearbyAntCount : (int?)null);
+        return complete;
     }
 
     Vector2 CoincidentAntSeparation(AntMovement other)
@@ -542,7 +544,7 @@ public partial class AntMovement : MonoBehaviour
     [SerializeField, Min(0f)] private float foodTrailDetectionRadius = 1.5f;
     [SerializeField, Min(0f)] private float foodTrailDetectionThreshold = .05f;
     [SerializeField, Min(.05f)] private float foodTrailDetectionInterval = .4f;
-    [SerializeField] private bool logFoodTrailDetection = true;
+    [SerializeField] private bool logFoodTrailDetection;
     private float foodTrailDetectionTimer;
     private bool foodTrailNearby;
     private float strongestDetectedFoodTrail;
@@ -1313,7 +1315,6 @@ public partial class AntMovement : MonoBehaviour
         TrackExplorationDiagnostics(stateBeforeUpdate, positionBeforeMovement, displacement);
         UpdateLandmarkDetection();
         UpdateFoodTrailDetection();
-        if (excavationController != null) excavationController.ObserveNavigation();
     }
 
     void OnDisable()
@@ -1605,8 +1606,6 @@ public partial class AntMovement : MonoBehaviour
         {
             RecordDigNavigationTrigger("CheckHomeArrival: estimated home vector exhausted", true);
             currentState = AntState.ShouldBeHome;
-            Debug.Log("should be home");
-            Debug.Log($"Actual distance from nest: {Vector2.Distance(Position, nestPosition):F3}", this);
             return true;
         }
 
@@ -1644,7 +1643,6 @@ public partial class AntMovement : MonoBehaviour
         lastScentStrength = strength;
         scentCheckTimer = 0f;
         currentState = AntState.FollowingNestScent;
-        Debug.Log("Nest scent detected!");
         return true;
     }
 
@@ -1716,7 +1714,6 @@ public partial class AntMovement : MonoBehaviour
             currentState == AntState.FollowingNestScent)
             return;
 
-        if (other.CompareTag("Food")) Debug.Log("Ant found food!");
 
         // Collider overlap is physical contact; scent alone never starts collection.
         FoodSource source = other.GetComponentInParent<FoodSource>();
@@ -2376,7 +2373,6 @@ public partial class AntMovement : MonoBehaviour
             currentState = AntState.FollowingScent;
             lastScentStrength = strength;
             scentCheckTimer = 0f;
-            Debug.Log("Food scent detected!");
             return;
         }
     }

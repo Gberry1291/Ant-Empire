@@ -22,7 +22,6 @@ public sealed partial class AntExcavation : MonoBehaviour
         if (!(excavationDuration >= .05f) || float.IsInfinity(excavationDuration)) excavationDuration=3f;
         if (!(lateralFrontSearchDistance >= .25f) || float.IsInfinity(lateralFrontSearchDistance)) lateralFrontSearchDistance = 1.25f;
     }
-    [SerializeField] private bool logExcavationEvents;
 
     private AntMovement movement;
     private UndergroundTerrain terrain, targetTerrain;
@@ -72,6 +71,7 @@ public sealed partial class AntExcavation : MonoBehaviour
     public bool TryHandleFixedStep(float deltaTime)
     {
         if (!isActiveAndEnabled || !(deltaTime > 0f)) return false;
+        if (!logExcavationStalls && stall != null) stall = null;
         if (!Eligible()) { LeaveMode(eligibilityFailure); return false; }
         if (effort != null && effort.Terrain != terrain) EndExcavationEffort("Excavation terrain changed");
         if (!modeActive)
@@ -79,22 +79,31 @@ public sealed partial class AntExcavation : MonoBehaviour
             modeActive = true;
             movement.BeginExcavationAction();
         }
-        if (HandleDirtCycle(deltaTime)) return true;
+        if (HandleDirtCycle(deltaTime)) { EndStallObservation(); return true; }
+        if (logExcavationStalls) BeginStallStep(deltaTime);
         if (hasTarget && (targetTerrain != terrain || targetTerrain.Data.ReservationOwner(target.x,target.y) != this))
             ClearTarget(targetTerrain != terrain ? "Terrain/world changed" : "Reservation lost");
 
         Vector2 position = movement.ExcavationPosition;
         Vector2 face = default;
-        if (hasTarget && (!movement.ExcavationWorkPositionReachable(position) ||
+        if (hasTarget && (!CheckCurrentWorkingStance(position) ||
             !TryExposedFace(target, exposedCell, position, out face)))
             ClearTarget("Committed face no longer accessible from the current position");
 
-        if (!hasTarget && !StepFrontSearch(deltaTime, out face)) return true;
+        if (!hasTarget && !StepFrontSearch(deltaTime, out face))
+        {
+            if (logExcavationStalls) ObserveStallStep(false);
+            return true;
+        }
 
         digging = true;
         bool facing = movement.FaceExcavation((face - position).normalized);
         workStage = facing ? ExcavationWorkStage.Excavating : ExcavationWorkStage.ApproachingSoil;
-        ActionChanged(facing ? "Contributing excavation work" : "Aligning toward reserved soil");
+        if (logExcavationStalls)
+        {
+            RecordStallFace(target, exposedCell, position, face);
+            ObserveStallStep(facing);
+        }
         if (facing)
         {
             UndergroundTerrain owner = targetTerrain;
@@ -113,19 +122,21 @@ public sealed partial class AntExcavation : MonoBehaviour
     }
     private void ClearTarget(string reason)
     {
+        if (logExcavationStalls && hasTarget) RecordStallRelease(reason);
         if (targetTerrain != null && targetTerrain.Data != null)
         { targetTerrain.Data.CellChanged -= TargetChanged; targetTerrain.Data.ReleaseReservation(target.x,target.y,this); }
         bool hadTarget = hasTarget;
-        Vector2Int abandoned = target;
-        if (hadTarget) lastTargetResult = $"{abandoned}: {reason}";
+        if (hadTarget)
+        {
+            lastReleasedTarget = target;
+            lastTargetReleaseReason = reason;
+        }
         hasTarget = digging = false;
         if(hadTarget&&!carryingDirt)workStage=ExcavationWorkStage.SeekingSoil;
         targetTerrain = null;
-        if (hadTarget) { Report($"Target released cell={abandoned} reason={reason}"); lastAction = ""; }
     }
     private void LeaveMode(string reason)
     {
-        bool wasActive = modeActive;
         EndExcavationEffort(reason);
         seekIndependentEffort = false;
         ClearTarget(reason);
@@ -133,7 +144,7 @@ public sealed partial class AntExcavation : MonoBehaviour
         modeActive = false;
 
         SuspendDirtNavigation();
-        if (wasActive) ActionChanged("Dig Mode control ended: " + reason);
+        EndStallObservation();
     }
     private void OnDrawGizmosSelected()
     {

@@ -18,7 +18,6 @@ public sealed partial class AntExcavation
     private bool frontWaypointLateral, frontLateralCommitted, frontLateralCompleted, frontTrafficOwned;
     private float frontLateralProgress;
     private Vector2 frontLateralAxis, frontSearchIntention;
-    private string frontProbeResult;
     private string frontSearchResult = "Searching for working space";
     internal Vector2 ExcavationFrontDirection => effort?.Direction ?? initialSearchHeading;
     internal bool SearchingExcavationFront => modeActive && frontSearchActive && !hasTarget;
@@ -46,7 +45,6 @@ public sealed partial class AntExcavation
         frontWaypointLateral = frontLateralCommitted = frontLateralCompleted = frontTrafficOwned = false;
         frontLateralProgress = 0f;
         frontSearchIntention = Vector2.zero;
-        frontProbeResult = null;
         frontScanRemaining = 0f;
         frontSearchResult = result;
     }
@@ -70,8 +68,6 @@ public sealed partial class AntExcavation
         bool trafficOwnsMovement = movement.ExcavationTrafficSteering;
         if (trafficOwnsMovement != frontTrafficOwned)
         {
-            Report(trafficOwnsMovement ? "Traffic owns movement; retaining excavation search intention"
-                : "Traffic released movement; revalidating excavation search");
             frontTrafficOwned = trafficOwnsMovement;
             frontScanRemaining = 0f;
             if (!trafficOwnsMovement) hasFrontWaypoint = false;
@@ -116,6 +112,7 @@ public sealed partial class AntExcavation
                 hasFrontWaypoint = false;
                 if (step > .001f)
                 {
+                    if (stall != null) StallHistory(StallEvent.SelectedStepRejected);
                     EndLateralCommitment("selected step became obstructed");
                     frontScanRemaining = 0f;
                 }
@@ -131,7 +128,7 @@ public sealed partial class AntExcavation
             if (!frontLateralCompleted && frontLateralProgress >= commitmentDistance)
             {
                 frontLateralCompleted = true;
-                Report($"Lateral commitment completed; actual sideways displacement {frontLateralProgress:F3}");
+                if (stall != null) StallHistory(StallEvent.LateralCommitmentCompleted);
             }
         }
         return false;
@@ -154,7 +151,9 @@ public sealed partial class AntExcavation
         bool clearCorridor = frontLateralCommitted && fullStep &&
             movement.ExcavationSearchStepClear(position + forward * Mathf.Max(stride * 2f, commitmentDistance),
                 out _, out _);
-        if (!movement.ExcavationSearchRetreatRequested &&
+        bool retreatRequested = movement.ExcavationSearchRetreatRequested;
+        if (retreatRequested) RejectExcavation(ExcavationRejectionReason.PendingTrafficRetreat);
+        if (!retreatRequested &&
             TrySelectLocalTarget(fullStep && !frontLateralCommitted && !followingSearcher && effort != null, out face))
             return true;
 
@@ -186,10 +185,9 @@ public sealed partial class AntExcavation
                 EndLateralCommitment("selected side became obstructed or reached the search limit");
                 frontLateralCommitted = true;
                 frontLateralCompleted = false;
-                if (followingSearcher) Report("Choosing a clear lateral step instead of following another searcher");
                 frontLateralProgress = 0f;
                 frontLateralAxis = new Vector2(-forward.y, forward.x) * frontSearchSide;
-                Report(frontSearchSide > 0 ? "Lateral search started left" : "Lateral search started right");
+                if (stall != null) StallHistory(StallEvent.LateralCommitmentStarted, detail: frontSearchSide > 0 ? "left" : "right");
             }
             SetFrontWaypoint(position, lateralWaypoint, true);
             unableToParticipateSince = -1f;
@@ -214,8 +212,6 @@ public sealed partial class AntExcavation
 
     private void SetFrontWaypoint(Vector2 position, Vector2 waypoint, bool lateral)
     {
-        if (!hasFrontWaypoint && frontSearchResult == FrontWaitingStatus)
-            Report("Excavation search resumed");
         hasFrontWaypoint = true;
         frontWaypoint = waypoint;
         frontWaypointLateral = lateral;
@@ -225,7 +221,7 @@ public sealed partial class AntExcavation
     private void EndLateralCommitment(string reason)
     {
         if (!frontLateralCommitted) return;
-        Report($"Lateral search: {reason}; actual sideways displacement {frontLateralProgress:F3}");
+        if (stall != null) StallHistory(StallEvent.LateralCommitmentEnded, detail: reason);
         frontLateralCommitted = false;
     }
 
@@ -236,22 +232,18 @@ public sealed partial class AntExcavation
         fullStep = movement.ExcavationSearchStepClear(waypoint, out bool terrainBlocked, out bool antBlocked);
         if (fullStep)
         {
-            frontProbeResult = null;
+            if (stall != null) RecordForwardProbe(ProbeResult.Clear, ProbeResult.Unavailable);
             return true;
         }
 
         // A short soil-edge adjustment cannot override a longer peer obstruction.
         waypoint = position + direction * Mathf.Min(.03f, stride);
-        bool tinyClear = terrainBlocked && !antBlocked &&
-            movement.ExcavationSearchStepClear(waypoint, out _, out _);
-        string obstruction = terrainBlocked && antBlocked ? "terrain and ants" : antBlocked ? "ants" : "terrain/navigation";
-        string result = $"Meaningful forward clearance unavailable ({obstruction}); tiny probe " +
-            (tinyClear ? "accepted" : antBlocked ? "excluded by peer obstruction" : "rejected");
-        if (result != frontProbeResult)
-        {
-            Report(result);
-            frontProbeResult = result;
-        }
+        bool tinyTerrain = false, tinyAnt = false;
+        bool testedTiny = terrainBlocked && !antBlocked;
+        bool tinyClear = testedTiny && movement.ExcavationSearchStepClear(waypoint, out tinyTerrain, out tinyAnt);
+        if (stall != null)
+            RecordForwardProbe(GetProbeResult(fullStep, terrainBlocked, antBlocked),
+                testedTiny ? GetProbeResult(tinyClear, tinyTerrain, tinyAnt) : ProbeResult.Unavailable);
         return tinyClear;
     }
 
@@ -280,14 +272,10 @@ public sealed partial class AntExcavation
                 return true;
             }
         }
+        if (stall != null) StallHistory(StallEvent.LateralRejected);
         waypoint = default;
         return false;
     }
 
-    private void SetFrontSearchResult(string result)
-    {
-        if (frontSearchResult == result) return;
-        frontSearchResult = result;
-        ActionChanged(result);
-    }
+    private void SetFrontSearchResult(string result) => frontSearchResult = result;
 }

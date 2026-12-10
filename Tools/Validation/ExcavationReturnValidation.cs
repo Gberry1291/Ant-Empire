@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections;
 using System.Reflection;
 using UnityEditor;
@@ -40,7 +40,7 @@ public static class ExcavationReturnValidation
         for(int x=83;x<=84;x++)for(int y=14;y<=23;y++)terrain.TryExcavate(new Vector2Int(x,y));
         var antObject=Child(root.transform,"Ant",new Vector2(0,.25f));antObject.layer=3;antObject.AddComponent<CircleCollider2D>().radius=.1f;
         var actor=antObject.AddComponent<AntMovement>();actor.enabled=false;Set(actor,"currentDirection",Vector2.down);
-        var dig=antObject.AddComponent<AntExcavation>();dig.DigMode=true;Set(dig,"terrain",terrain);Set(dig,"rememberedTerrain",terrain);Set(dig,"modeActive",true);Set(dig,"excavationRouteFollowingInfluence",0f);Set(dig,"logExcavationEvents",true);
+        var dig=antObject.AddComponent<AntExcavation>();dig.DigMode=true;Set(dig,"terrain",terrain);Set(dig,"rememberedTerrain",terrain);Set(dig,"modeActive",true);Set(dig,"excavationRouteFollowingInfluence",0f);
         Physics2D.SyncTransforms();
         Vector2 origin=new Vector2(0,.25f);Set(dig,"rememberedWorkingPosition",origin);Set(dig,"carryingDirt",true);Set(dig,"workStage",AntExcavation.ExcavationWorkStage.CarryingDirt);Call(dig,"StartCarriedRoute",origin);
         for(int i=1;i<=160;i++)Call(dig,"DepositCarriedRoute",new Vector2((i-1)*.25f,.25f),new Vector2(i*.25f,.25f));
