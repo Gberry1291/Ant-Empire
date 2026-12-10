@@ -178,10 +178,17 @@ public static class AutonomousExcavationValidation
         var before = returning.GetComponent<Rigidbody2D>().position;
         var remembered = returning.RememberedExcavationPosition;
         Check(Vector2.Distance(before, remembered) > .35f, "Return fixture started within ordinary arrival tolerance");
+        var returnMotor = returning.GetComponent<AntMovement>();
+        if (narrow) SeedReturnPass(returning, leader.GetComponent<AntMovement>());
         Check(returning.TryHandleFixedStep(.02f) && returning.WorkStage == AntExcavation.ExcavationWorkStage.SeekingSoil,
             "Occupied remembered site did not hand off to local search: " + returning.ExcavationDiagnosticStatus);
         Check(returning.RememberedExcavationPosition == remembered &&
             returning.GetComponent<Rigidbody2D>().position == before, "Front handoff changed memory or jumped the ant");
+        if (narrow)
+        {
+            Check(returning.SuccessfulDigSiteReturns == 1 && !TrafficSteers(returnMotor), "Obsolete pass outlived the occupied-front handoff");
+            Debug.Log("EXCAVATION CHECK PASS: occupied front hands off immediately during an ordinary pass");
+        }
         for (int i = 2; i < workers; i++)
         {
             var ant = Ant(world, new Vector2(1.31f, i == 2 ? -1.25f : 1.65f), Vector2.right);
@@ -421,11 +428,32 @@ public static class AutonomousExcavationValidation
             var lastDirection = new int[population];
             int passes = 0, retreats = 0, timeouts = 0, stallWarnings = 0;
             int directionChanges = 0, prolongedStalls = 0, peakDigging = 0;
-            float searchingSeconds = 0f, waitingSeconds = 0f;
+            float searchingSeconds = 0f, waitingSeconds = 0f, returningSeconds = 0f, nearReturnSeconds = 0f;
+            int returnWarnings = 0, frontWarnings = 0, nearReturnPasses = 0;
+            var workerIds = new string[population];
+            var radii = new float[population];
+            float minimumFootprintGap = float.PositiveInfinity;
             Application.LogCallback countEvents = (message, stack, type) =>
             {
-                if (type == LogType.Warning && message.StartsWith("[ExcavationStall]")) stallWarnings++;
+                if (type == LogType.Warning && message.StartsWith("[ExcavationStall]"))
+                {
+                    stallWarnings++;
+                    if (message.Contains("Work stage: ReturningToDigSite")) returnWarnings++;
+                    else frontWarnings++;
+                }
                 if (!message.StartsWith("[Traffic ant=")) return;
+                if (message.Contains("Passing started"))
+                {
+                    for (int i = 0; i < population; i++)
+                    {
+                        if (!message.StartsWith(workerIds[i]) ||
+                            group[i].WorkStage != AntExcavation.ExcavationWorkStage.ReturningToDigSite) continue;
+                        Vector2 position = motors[i].GetComponent<Rigidbody2D>().position;
+                        if ((bool)Call(group[i], "WithinOccupiedFrontRange", Vector2.Distance(position, group[i].RememberedExcavationPosition)))
+                            nearReturnPasses++;
+                        break;
+                    }
+                }
                 if (message.Contains("Passing peer cleared")) passes++;
                 if (message.Contains("Retreat peer passed")) retreats++;
                 if (message.Contains("timed out")) timeouts++;
@@ -443,6 +471,8 @@ public static class AutonomousExcavationValidation
                 actor.DigMode = true;
                 actor.gameObject.SetActive(true);
                 previousPosition[i] = actor.GetComponent<Rigidbody2D>().position;
+                workerIds[i] = $"[Traffic ant={motors[i].GetEntityId()}]";
+                radii[i] = (float)Call(motors[i], "AntFootprintRadius");
             }
             Physics2D.SyncTransforms();
             Application.logMessageReceived += countEvents;
@@ -463,6 +493,15 @@ public static class AutonomousExcavationValidation
                     var worker = group[i];
                     if (worker.IsDigging) digging++;
                     Vector2 position = motors[i].GetComponent<Rigidbody2D>().position;
+                    if (worker.WorkStage == AntExcavation.ExcavationWorkStage.ReturningToDigSite)
+                    {
+                        returningSeconds += elapsed;
+                        if ((bool)Call(worker, "WithinOccupiedFrontRange", Vector2.Distance(position, worker.RememberedExcavationPosition)))
+                            nearReturnSeconds += elapsed;
+                    }
+                    for (int peer = 0; peer < i; peer++)
+                        minimumFootprintGap = Mathf.Min(minimumFootprintGap,
+                            Vector2.Distance(position, previousPosition[peer]) - radii[i] - radii[peer]);
                     if ((bool)searchingProperty.GetValue(worker))
                     {
                         searchingSeconds += elapsed;
@@ -505,11 +544,12 @@ public static class AutonomousExcavationValidation
             }
             Time.timeScale = 1f;
             Application.logMessageReceived -= countEvents;
-            int cells = 0, deposits = 0, recoveries = 0;
+            int cells = 0, deposits = 0, recoveries = 0, returns = 0;
             foreach (var worker in group)
             {
                 cells += worker.SuccessfulExcavations;
                 deposits += worker.SuccessfulDirtDeposits;
+                returns += worker.SuccessfulDigSiteReturns;
                 recoveries += (int)recoveriesField.GetValue(worker);
                 Check(worker.SuccessfulExcavations - worker.SuccessfulDirtDeposits is 0 or 1, "Benchmark cargo accounting failed");
             }
@@ -521,9 +561,122 @@ public static class AutonomousExcavationValidation
                 $"following-ant-seconds={following:F2} blocked-ant-seconds={antBlocked:F2} " +
                 $"searching-ant-seconds={searchingSeconds:F2} waiting-ant-seconds={waitingSeconds:F2} " +
                 $"forward-lateral-transitions={directionChanges} search-stalls-over-0.5s={prolongedStalls} peak-digging={peakDigging} " +
-                $"pass-clearances={passes} retreat-clearances={retreats} timeouts={timeouts} route-recoveries={recoveries}");
+                $"pass-clearances={passes} retreat-clearances={retreats} timeouts={timeouts} route-recoveries={recoveries} " +
+                $"cells={cells} deliveries={deposits} returns={returns} returning-ant-seconds={returningSeconds:F2} " +
+                $"near-return-ant-seconds={nearReturnSeconds:F2} near-return-pass-starts={nearReturnPasses} " +
+                $"return-warnings={returnWarnings} front-warnings={frontWarnings} " +
+                $"minimum-navigation-gap={(population > 1 ? minimumFootprintGap.ToString("F4") : "n/a")}");
             var unload = SceneManager.UnloadSceneAsync(scene);
             while (unload != null && !unload.isDone) yield return null;
+        }
+    }
+
+    static void SeedReturnPass(AntExcavation returning, AntMovement peer)
+    {
+        var motor = returning.GetComponent<AntMovement>();
+        Set(returning, "modeActive", true);
+        Set(motor, "trafficPassing", true);
+        Set(motor, "trafficPeer", peer);
+        Set(motor, "trafficStart", returning.GetComponent<Rigidbody2D>().position);
+        Set(motor, "trafficReference", Vector2.right);
+        Set(motor, "trafficManeuverHeading", Vector2.right);
+    }
+
+    static bool TrafficSteers(AntMovement motor) =>
+        (bool)typeof(AntMovement).GetProperty("ExcavationTrafficSteering", F).GetValue(motor);
+
+    static void ValidateReturnTrafficHandover()
+    {
+        int worldId = -20;
+        foreach (string commitment in new[] { "yield", "clearance", "retreat", "chain", "far", "terrain" })
+        {
+            var world = World(worldId--);
+            var terrain = FrontTerrain(world, new Vector2Int(6, 6));
+            Vector2 arrival = new Vector2(1.21f, .25f);
+            Vector2 remembered = commitment == "far" ? new Vector2(-1.25f, .25f) :
+                commitment == "terrain" ? new Vector2(1.53f, .25f) : new Vector2(1.31f, .25f);
+            if (commitment == "terrain") arrival.x = 1.24f;
+            var worker = Ant(world, arrival, Vector2.right);
+            var motor = worker.GetComponent<AntMovement>();
+            var peer = Ant(world, new Vector2(.65f, .25f), Vector2.right).GetComponent<AntMovement>();
+            Set(peer, "carriedFoodAmount", 1f);
+            Set(worker, "rememberedTerrain", terrain);
+            Set(worker, "rememberedWorkingPosition", remembered);
+            Set(worker, "hasDigSite", true);
+            Call(worker, "ChangeWorkStage", AntExcavation.ExcavationWorkStage.ReturningToDigSite, "Traffic arrival fixture");
+            SeedReturnPass(worker, peer);
+            bool yielding = commitment == "yield";
+            bool retreat = commitment == "retreat" || commitment == "chain";
+            Set(motor, "trafficYielding", yielding);
+            if (retreat)
+            {
+                Call(motor, "BeginRetreat");
+                if (commitment == "chain")
+                {
+                    var rootAnt = Ant(world, new Vector2(.18f, .25f), Vector2.right);
+                    var root = rootAnt.GetComponent<AntMovement>();
+                    SeedReturnPass(rootAnt, peer);
+                    Call(root, "BeginRetreat");
+                    Set(motor, "trafficPeer", root);
+                    Set(motor, "retreatRoot", root);
+                    Set(motor, "retreatRequester", root);
+                    Set(motor, "retreatDepth", 1);
+                    Set(motor, "retreatRootGeneration", typeof(AntMovement).GetField("retreatGeneration", F).GetValue(root));
+                }
+                Physics2D.SyncTransforms();
+                Check((bool)Call(motor, "RetreatEncounterValid"), "Invalid seeded retreat fixture: " + commitment);
+            }
+            int generation = (int)typeof(AntMovement).GetField("retreatGeneration", F).GetValue(motor);
+            Call(motor, "FixedUpdate");
+            bool validArrival = commitment != "far" && commitment != "terrain";
+            Check(worker.WorkStage == (validArrival ? AntExcavation.ExcavationWorkStage.SeekingSoil :
+                AntExcavation.ExcavationWorkStage.ReturningToDigSite), "Incorrect arrival decision: " + commitment);
+            Check(worker.SuccessfulDigSiteReturns == (validArrival ? 1 : 0), "Incorrect return count: " + commitment);
+            if (validArrival)
+            {
+                Check(worker.GetComponent<Rigidbody2D>().position == arrival && TrafficSteers(motor) &&
+                    (int)typeof(AntMovement).GetField("retreatGeneration", F).GetValue(motor) == generation &&
+                    worker.RememberedExcavationPosition == remembered && worker.ImmediateNavigationObjective == Vector2.zero,
+                    "Handover moved, discarded traffic, or retained a stale objective: " + commitment);
+                Call(motor, "FixedUpdate");
+                Check(!worker.HasDiggingTarget && worker.SuccessfulDigSiteReturns == 1,
+                    "Front search reserved soil during a clearance commitment or counted the return twice: " + commitment);
+            }
+            UnityEngine.Object.DestroyImmediate(world.gameObject);
+        }
+        Debug.Log("EXCAVATION CHECK PASS: ordinary arrival preserves yielding, loaded-peer clearance, retreat and retreat chains; distant or terrain-blocked arrival rejected");
+    }
+
+    static void ValidateReturnStallDiagnostic()
+    {
+        var world = World(-15);
+        var terrain = FrontTerrain(world, new Vector2Int(6, 6));
+        var ant = Ant(world, new Vector2(1.24f, .25f), Vector2.right);
+        ant.GetComponent<AntMovement>().speed = 0f;
+        Set(ant, "rememberedTerrain", terrain);
+        Set(ant, "rememberedWorkingPosition", new Vector2(1.53f, .25f));
+        Set(ant, "hasDigSite", true);
+        Set(ant, "logExcavationStalls", true);
+        Call(ant, "ChangeWorkStage", AntExcavation.ExcavationWorkStage.ReturningToDigSite, "Return stall fixture");
+        var reports = new List<string>();
+        Application.LogCallback capture = (message, trace, type) =>
+        {
+            if (type == LogType.Warning && message.StartsWith("[ExcavationStall]")) reports.Add(message);
+        };
+        Application.logMessageReceived += capture;
+        try
+        {
+            for (int i = 0; i < 120; i++) ant.TryHandleFixedStep(.02f);
+            Check(reports.Count == 1 && reports[0].Contains("Return navigation stalled") &&
+                reports[0].Contains("Terrain interaction clear: False") &&
+                reports[0].Contains("Handover available: False") && ant.SuccessfulDigSiteReturns == 0,
+                "Terrain-blocked return did not produce one actionable diagnostic");
+            Debug.Log("EXCAVATION CHECK PASS: stalled return reports terrain clearance, handover availability and return history");
+        }
+        finally
+        {
+            Application.logMessageReceived -= capture;
+            UnityEngine.Object.DestroyImmediate(world.gameObject);
         }
     }
 
@@ -606,6 +759,8 @@ public static class AutonomousExcavationValidation
     static IEnumerator Tests()
     {
         ValidateStallDiagnostics();
+        ValidateReturnTrafficHandover();
+        ValidateReturnStallDiagnostic();
         ValidateFiveWorkers();
         ValidateLateralFront(false, false, 2);
         ValidateLateralFront(false, true, 4);

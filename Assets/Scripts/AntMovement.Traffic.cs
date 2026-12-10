@@ -28,6 +28,7 @@ public partial class AntMovement
     private Vector2 trafficReference, trafficStart, trafficIntention, trafficActual;
     private Vector2 taskNavigationDirection, trafficManeuverHeading, trafficMovementIntention;
     private bool trafficEvaluated, trafficOwnedStep, trafficStepLimited;
+    private bool excavationTrafficHandover;
     private bool excavationSeparating;
     private MovementRestriction trafficRestriction;
     private AntMovement trafficBlocker;
@@ -42,6 +43,22 @@ public partial class AntMovement
         IsLoaded != peer.IsLoaded ? IsLoaded : GetEntityId().GetHashCode() < peer.GetEntityId().GetHashCode();
 
     private bool TrafficOwnsSteering => trafficPassing;
+    private bool HasExcavationClearanceCommitment => trafficYielding || trafficRetreating ||
+        retreatRequester != null || retreatSpaceRequest != null ||
+        (trafficPeer != null && (trafficPeer.trafficRetreating ||
+            (!trafficPeer.TrafficStationary && !HasTrafficPriority(trafficPeer))));
+
+    internal void HandoverExcavationTraffic()
+    {
+        // Drop the route bearing while keeping the reference and peer of any clearance maneuver.
+        taskNavigationDirection = desiredMovement = Vector2.zero;
+        excavationTravelGoal = Vector2.zero;
+        if (trafficPassing && !HasExcavationClearanceCommitment)
+            ClearTrafficManeuver("Return ended; reevaluating pass for local excavation search");
+        else
+            // Arrival uses this physics tick without issuing a movement command.
+            excavationTrafficHandover = trafficPassing || trafficYielding;
+    }
     internal bool ExcavationTrafficSteering => TrafficOwnsSteering;
     internal bool ExcavationTrafficActive => trafficOwnedStep || trafficFollowingPeer != null;
     internal float TrafficProgressGrace => Mathf.Max(passingCommitmentDuration, trafficRetreating ? trafficRetreatTimeout : 0f) + trafficYieldDuration;
@@ -68,6 +85,7 @@ public partial class AntMovement
         if (trafficPassing || trafficYielding)
         {
             trafficEndReason = reason;
+            excavationController?.RecordReturnTrafficEvent(false, trafficPeer, reason);
             LogTraffic(reason);
         }
         trafficPassing = trafficYielding = false;
@@ -283,8 +301,7 @@ public partial class AntMovement
             float referenceLimit = visualNavigationActive && visualTargetKind == VisualTargetKind.Nest ? .866f : .25f;
             if (trafficPeer == null || !trafficPeer.gameObject.activeInHierarchy)
                 ClearTrafficManeuver("Traffic peer removed");
-            else if (emptyFrontSearch && !trafficRetreating && !trafficYielding &&
-                retreatSpaceRequest == null && !trafficPeer.IsLoaded && !trafficPeer.trafficRetreating &&
+            else if (emptyFrontSearch && !HasExcavationClearanceCommitment && !trafficPeer.IsLoaded &&
                 trafficPeer.excavationController != null && trafficPeer.excavationController.IsDigging)
                 ClearTrafficManeuver("Passing peer started digging; resuming local search");
             else if (!peerPresent && retreatRequester == null)
@@ -313,6 +330,7 @@ public partial class AntMovement
             trafficManeuverHeading = currentDirection.sqrMagnitude > .001f ? currentDirection : trafficReference;
             trafficStart = Position;
             trafficElapsed = 0f;
+            excavationController?.RecordReturnTrafficEvent(true, trafficPeer, "Passing started");
             if (logTrafficEvents) LogTraffic($"Passing started (keep right), peer={trafficPeer.GetEntityId()}");
         }
 
@@ -458,6 +476,7 @@ public partial class AntMovement
         retreatRoot = this;
         retreatRootGeneration = retreatGeneration;
         retreatDirection = -trafficReference;
+        excavationController?.RecordReturnTrafficEvent(true, trafficPeer, "Committed retreat");
         LogTraffic("Committed retreat");
     }
 

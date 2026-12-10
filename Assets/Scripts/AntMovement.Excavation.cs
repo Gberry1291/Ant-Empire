@@ -13,6 +13,7 @@ public partial class AntMovement
     internal bool ExcavationCommittedRetreat => trafficRetreating;
     internal bool ExcavationWaitingForPeer => trafficYielding || trafficFollowingPeer != null;
     internal string ExcavationTrafficMode => TrafficMode;
+    internal AntExcavation.ExcavationWorkStage? ExcavationTrafficPeerWorkStage => excavationController?.WorkStage;
 
     internal Vector2 ExcavationCurrentHeading => currentDirection;
     internal bool ExcavationFollowingBorder => isFollowingBorder;
@@ -249,12 +250,14 @@ public partial class AntMovement
         return !terrainBlocked && !antBlocked && travel >= distance - .0001f;
     }
 
-    internal bool ExcavationAntBlocks(Vector2 goal)
+    internal bool? ExcavationAntBlocks(Vector2 goal, out AntMovement blocker)
     {
+        blocker = null;
         Vector2 delta = goal - Position;
         float distance = delta.magnitude;
         float radius = AntFootprintRadius();
-        if (distance < .0001f || !GatherNearbyAnts(distance, radius)) return false;
+        if (distance < .0001f) return false;
+        if (!GatherNearbyAnts(distance, radius)) return null;
         Vector2 direction = delta / distance;
         for (int i = 0; i < nearbyAntCount; i++)
         {
@@ -263,7 +266,10 @@ public partial class AntMovement
             if (along < 0f) continue;
             float separation = radius + nearbyAntRadii[i] + antSeparationClearance;
             if ((offset - direction * Mathf.Min(along, distance)).sqrMagnitude < separation * separation)
+            {
+                blocker = nearbyAntOwners[i];
                 return true;
+            }
         }
         return false;
     }

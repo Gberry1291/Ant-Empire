@@ -19,7 +19,7 @@ public sealed partial class AntExcavation
     private enum ProbeResult { Unavailable = 0, Clear = 1, Terrain = 2, Ant = 4, Other = 8 }
     private enum StallEvent { Stage, Search, FullProbe, TinyProbe, Rejections, Reserved, ReservationFailed, Released,
         HeadingReversed, RotationReversed, IntentionChanged, Stance, LateralRejected, SelectedStepRejected, Traffic,
-        LateralCommitmentStarted, LateralCommitmentCompleted, LateralCommitmentEnded }
+        LateralCommitmentStarted, LateralCommitmentCompleted, LateralCommitmentEnded, TrafficStarted, TrafficEnded, ReturnArrival }
     private enum SearchKind { Waiting, Forward, Lateral }
     private struct StallHistoryEntry
     {
@@ -27,6 +27,7 @@ public sealed partial class AntExcavation
         public int Value, Count;
         public Vector2Int Cell;
         public string Detail;
+        public AntMovement Peer;
         public float First, Last;
     }
 
@@ -52,6 +53,11 @@ public sealed partial class AntExcavation
         public ExcavationWorkStage? Stage;
         public SearchKind? Search, LastMovingSearch;
         public string LastRelease, TrafficMode;
+        public bool Returning, ArrivalAvailable;
+        public bool? OrdinaryArrival, OccupiedArrival, ReturnClearance;
+        public AntMovement ReturnBlocker;
+        public int TrafficStarts, RepeatedPeerEncounters, TrafficEnds;
+        public float ReturnStarted, InitialReturnDistance, BestReturnDistance;
     }
 
     private StallObservation stall;
@@ -83,6 +89,10 @@ public sealed partial class AntExcavation
         stall.Stage = null;
         stall.Search = null;
         stall.TrafficMode = null;
+        stall.Returning = false;
+        stall.ReturnBlocker = null;
+        stall.OrdinaryArrival = stall.OccupiedArrival = stall.ReturnClearance = null;
+        stall.ArrivalAvailable = false;
     }
 
     private void ResetStallEpisode()
@@ -102,11 +112,11 @@ public sealed partial class AntExcavation
         Array.Clear(stall.Rejections, 0, stall.Rejections.Length);
     }
 
-    private void StallHistory(StallEvent kind, int value = 0, Vector2Int cell = default, string detail = null)
+    private void StallHistory(StallEvent kind, int value = 0, Vector2Int cell = default, string detail = null, AntMovement peer = null)
     {
         int previous = (stall.Head + stall.History.Length - 1) % stall.History.Length;
         ref StallHistoryEntry entry = ref stall.History[previous];
-        if (stall.Count > 0 && entry.Kind == kind && entry.Value == value && entry.Cell == cell && entry.Detail == detail &&
+        if (stall.Count > 0 && entry.Kind == kind && entry.Value == value && entry.Cell == cell && entry.Detail == detail && entry.Peer == peer &&
             stall.Clock - entry.Last <= .5f)
         {
             entry.Last = stall.Clock;
@@ -115,7 +125,7 @@ public sealed partial class AntExcavation
         }
         stall.History[stall.Head] = new StallHistoryEntry
         {
-            Kind = kind, Value = value, Cell = cell, Detail = detail, Count = 1, First = stall.Clock, Last = stall.Clock
+            Kind = kind, Value = value, Cell = cell, Detail = detail, Peer = peer, Count = 1, First = stall.Clock, Last = stall.Clock
         };
         stall.Head = (stall.Head + 1) % stall.History.Length;
         stall.Count = Mathf.Min(stall.Count + 1, stall.History.Length);
@@ -267,40 +277,7 @@ public sealed partial class AntExcavation
         if (stall.StepRejections != 0) StallHistory(StallEvent.Rejections, stall.StepRejections);
 
         Vector2 position = movement.ExcavationPosition;
-        stall.Executed = position - stall.Before;
-        stall.Traveled += Vector2.Distance(stall.PreviousPosition, stall.Before) + stall.Executed.magnitude;
-        stall.PreviousPosition = position;
-        Vector2 intention = movement.ExcavationIntendedDirection;
-        if ((hasFrontWaypoint || hasTarget || movement.ExcavationTrafficActive) && intention != Vector2.zero)
-            stall.MovementAttempts++;
-        if (intention != Vector2.zero)
-        {
-            if (stall.PreviousIntention != Vector2.zero && Vector2.Dot(stall.PreviousIntention, intention) < .5f)
-            {
-                stall.IntentionChanges++;
-                StallHistory(StallEvent.IntentionChanged);
-            }
-            stall.PreviousIntention = intention;
-        }
-        Vector2 heading = movement.ExcavationCurrentHeading;
-        if (Vector2.Dot(stall.HeadingAnchor, heading) < -.25f)
-        {
-            stall.HeadingReversals++;
-            StallHistory(StallEvent.HeadingReversed);
-            stall.HeadingAnchor = heading;
-        }
-        float rotation = Vector2.SignedAngle(stall.PreviousHeading, heading);
-        if (Mathf.Abs(rotation) >= .5f)
-        {
-            int sign = rotation > 0 ? 1 : -1;
-            if (stall.TurnSign != 0 && stall.TurnSign != sign)
-            {
-                stall.RotationReversals++;
-                StallHistory(StallEvent.RotationReversed);
-            }
-            stall.TurnSign = sign;
-        }
-        stall.PreviousHeading = heading;
+        ObserveStallMovement(position, hasFrontWaypoint || hasTarget || movement.ExcavationTrafficActive);
 
         var search = !hasFrontWaypoint ? SearchKind.Waiting : frontWaypointLateral ? SearchKind.Lateral : SearchKind.Forward;
         if (!hasTarget && stall.Search != search)
@@ -391,6 +368,7 @@ public sealed partial class AntExcavation
             report.AppendLine($"Last identified face: cell={stall.FaceCell} point={stall.Face:F3} distance={Vector2.Distance(stall.FacePosition, stall.Face):F4} sideClearance={stall.FaceClearance:F4} alignmentDot={stall.Alignment:F3} ownedByAnt={stall.FaceOwned} progress={(float.IsNaN(stall.FaceProgress) ? "unavailable" : stall.FaceProgress.ToString("P1"))}");
         }
         else report.AppendLine("Identified face: unavailable");
+        if (stall.Returning) AppendReturnStallDetails(report, position);
         report.AppendLine("RECENT HISTORY");
         for (int i = 0; i < stall.Count; i++)
         {
@@ -413,6 +391,7 @@ public sealed partial class AntExcavation
                 case StallEvent.ReservationFailed: report.Append($" {entry.Cell}"); break;
             }
             if (entry.Detail != null) report.Append($" {entry.Detail}");
+            if (entry.Peer != null) report.Append($" peer={entry.Peer.GetEntityId()}");
             if (entry.Count > 1) report.Append($" x{entry.Count} through {entry.Last - stall.Clock:F2}s");
             report.AppendLine();
         }

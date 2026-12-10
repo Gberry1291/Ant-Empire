@@ -29,13 +29,11 @@ public sealed partial class AntExcavation
             targetTerrain.Data.ReservationOwner(target.x, target.y) == this;
     }
 
-    private bool NearOccupiedFront(Vector2 goal)
+    private bool WithinOccupiedFrontRange(float distance)
     {
         float range = Mathf.Max(digSiteArrivalTolerance, movement.ExcavationNavigationRadius * 2f) +
             Mathf.Max(.35f, terrain.CellSize);
-        Vector2 position = movement.ExcavationPosition;
-        return (position - goal).sqrMagnitude <= range * range &&
-            movement.ExcavationInteractionClear(position, goal);
+        return distance <= range;
     }
 
     private void ResetFrontSearch(string result)

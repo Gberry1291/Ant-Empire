@@ -41,7 +41,14 @@ public sealed partial class AntExcavation
     private void ChangeWorkStage(ExcavationWorkStage next,string reason)
     {
         if(next==ExcavationWorkStage.DepositingDirt&&workStage==ExcavationWorkStage.CarryingDirt)FinishCarriedRoute(movement.ExcavationPosition);
-        if(next!=workStage&&next!=ExcavationWorkStage.DepositingDirt)
+        bool handingOffReturn = workStage == ExcavationWorkStage.ReturningToDigSite && next == ExcavationWorkStage.SeekingSoil;
+        if (handingOffReturn)
+        {
+            movement.HandoverExcavationTraffic();
+            usingPersonalRoute = waypointLocallyClear = routeObjectiveWaiting = false;
+            cycleGoal = immediateNavigationObjective = pheromoneImmediateObjective = Vector2.zero;
+        }
+        else if(next!=workStage&&next!=ExcavationWorkStage.DepositingDirt)
             movement.ClearTrafficManeuver("Excavation work stage changed");
         movement.EndExcavationCycleNavigation();
         workStage=next;
@@ -72,24 +79,32 @@ public sealed partial class AntExcavation
         if(carryingDirt&&Vector2.Distance(movement.ExcavationPosition,terrain.Entrance.position)>dirtDepositArrivalTolerance+movement.ExcavationRadius)entranceReentryArmed=true;
         cycleGoal=returning?rememberedWorkingPosition:(Vector2)terrain.Entrance.position;
         float tolerance=Mathf.Max(.05f,returning?digSiteArrivalTolerance:dirtDepositArrivalTolerance);
-        bool arrived=Vector2.Distance(movement.ExcavationPosition,cycleGoal)<=tolerance&&movement.ExcavationInteractionClear(movement.ExcavationPosition,cycleGoal);
-        bool occupiedFront = returning && !movement.ExcavationTrafficSteering &&
-            NearOccupiedFront(cycleGoal) && movement.ExcavationAntBlocks(cycleGoal);
-        if (occupiedFront)
+        Vector2 position = movement.ExcavationPosition;
+        float distance = Vector2.Distance(position, cycleGoal);
+        bool withinArrival = distance <= tolerance;
+        bool withinFront = returning && WithinOccupiedFrontRange(distance);
+        bool? clear = withinArrival || withinFront ? movement.ExcavationInteractionClear(position, cycleGoal) : (bool?)null;
+        bool arrived = withinArrival && clear == true;
+        bool? occupiedFront = null;
+        AntMovement blockingAnt = null;
+        if (withinFront && clear == true)
+            occupiedFront = movement.ExcavationAntBlocks(cycleGoal, out blockingAnt);
+        if (returning && stall != null)
+            RecordReturnArrival(arrived, occupiedFront, clear, blockingAnt);
+        if (returning && (arrived || occupiedFront == true))
         {
             SuccessfulDigSiteReturns++;
-            ChangeWorkStage(ExcavationWorkStage.SeekingSoil, "Returned to excavation front with occupied remembered approach");
-            ResetFrontSearch("Searching near occupied remembered working position");
+            ChangeWorkStage(ExcavationWorkStage.SeekingSoil, occupiedFront == true
+                ? "Returned to excavation front with occupied remembered approach"
+                : "Returned near most recent excavation area");
+            ResetFrontSearch(occupiedFront == true
+                ? "Searching near occupied remembered working position"
+                : "Searching near remembered working position");
             return true;
         }
-        if(arrived && (!returning || !movement.ExcavationTrafficSteering))
+        if (arrived)
         {
-            if(returning)
-            {
-                SuccessfulDigSiteReturns++;
-                ChangeWorkStage(ExcavationWorkStage.SeekingSoil,"Returned near most recent excavation area");
-            }
-            else if(entranceReentryArmed)BeginEntranceBlink();
+            if(entranceReentryArmed)BeginEntranceBlink();
             return true; // Arrival/deposit never adds a movement in this tick.
         }
         if(workStage==ExcavationWorkStage.DepositingDirt)

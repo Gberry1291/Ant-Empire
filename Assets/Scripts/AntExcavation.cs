@@ -79,7 +79,14 @@ public sealed partial class AntExcavation : MonoBehaviour
             modeActive = true;
             movement.BeginExcavationAction();
         }
-        if (HandleDirtCycle(deltaTime)) { EndStallObservation(); return true; }
+        bool observeReturn = logExcavationStalls && workStage == ExcavationWorkStage.ReturningToDigSite;
+        if (observeReturn) BeginReturnStallStep(deltaTime);
+        if (HandleDirtCycle(deltaTime))
+        {
+            if (observeReturn) ObserveReturnStallStep();
+            else EndStallObservation();
+            return true;
+        }
         if (logExcavationStalls) BeginStallStep(deltaTime);
         if (hasTarget && (targetTerrain != terrain || targetTerrain.Data.ReservationOwner(target.x,target.y) != this))
             ClearTarget(targetTerrain != terrain ? "Terrain/world changed" : "Reservation lost");

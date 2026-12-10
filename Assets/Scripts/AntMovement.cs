@@ -1228,6 +1228,7 @@ public partial class AntMovement : MonoBehaviour
         desiredMovement = executedMovement = Vector2.zero;
         taskNavigationDirection = trafficMovementIntention = trafficActual = Vector2.zero;
         trafficEvaluated = trafficOwnedStep = trafficStepLimited = false;
+        excavationTrafficHandover = false;
         trafficFollowingPeer = null;
         trafficRestriction = MovementRestriction.None;
         trafficBlocker = null;
@@ -1265,7 +1266,7 @@ public partial class AntMovement : MonoBehaviour
             }
         }
 
-        if (!trafficEvaluated && (trafficPassing || trafficYielding))
+        if (!trafficEvaluated && !excavationTrafficHandover && (trafficPassing || trafficYielding))
             ClearTrafficManeuver("Movement paused or task completed");
 
         // Track actual world displacement for every movement state in one place.
