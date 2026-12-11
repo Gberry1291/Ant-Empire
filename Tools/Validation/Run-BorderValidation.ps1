@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$UnityEditorPath = 'C:\Program Files\Unity\Hub\Editor\6000.6.4f1\Editor\Unity.exe',
     [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$ValidationWorkspace = 'BorderValidation',
     [switch]$TargetArrivalExperiment,
@@ -21,6 +21,7 @@
     [switch]$ExcavationTrafficBenchmark,
     [switch]$ExcavationTrafficBenchmarkWithStalls,
     [switch]$ExcavationReturn,
+    [switch]$QueenAnt,
     [ValidateSet("52", "53", "6", "return")][string]$AdvancedNavigationPhase
 )
 $repositoryPath = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -137,11 +138,19 @@ if ($ExcavationReturn) {
     $validationMethod = 'ExcavationReturnValidation.Run'
     $logPath = Join-Path $repositoryPath 'Temp\ExcavationReturnValidation.log'
 }
+if ($QueenAnt) {
+    New-Item -ItemType Directory -Path "$validationPath\Assets\Prefabs", "$validationPath\Assets\Art" -Force | Out-Null
+    Copy-Item -LiteralPath "$repositoryPath\Assets\Prefabs\QueenAnt.prefab", "$repositoryPath\Assets\Prefabs\QueenAnt.prefab.meta" -Destination "$validationPath\Assets\Prefabs"
+    Copy-Item -LiteralPath "$repositoryPath\Assets\Art\QueenAnt.png", "$repositoryPath\Assets\Art\QueenAnt.png.meta" -Destination "$validationPath\Assets\Art"
+    Copy-Item -LiteralPath "$repositoryPath\Assets\Editor\QueenAntEditor.cs", "$repositoryPath\Assets\Editor\AntMovementEditor.cs", "$PSScriptRoot\QueenAntValidation.cs" -Destination "$validationPath\Assets\Editor"
+    $validationMethod = 'QueenAntValidation.Run'
+    $logPath = Join-Path $repositoryPath 'Temp\QueenAntValidation.log'
+}
 if ($ValidationWorkspace -ne 'BorderValidation') {
     $logPath = Join-Path $validationPath (Split-Path $logPath -Leaf)
 }
 $validationArguments = @('-batchmode', '-projectPath', ('"' + $validationPath + '"'), '-executeMethod', $validationMethod, '-logFile', ('"' + $logPath + '"'))
 $validationArguments += if ($RenderWorldLayers -or $RenderUndergroundTerrain) { '-force-d3d11' } else { '-nographics' }
 $validationProcess = Start-Process -FilePath $UnityEditorPath -ArgumentList $validationArguments -WindowStyle Hidden -Wait -PassThru
-Select-String -LiteralPath $logPath -Pattern 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
+Select-String -LiteralPath $logPath -Pattern 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'QUEEN CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
 if ($validationProcess.ExitCode -ne 0) { throw "Unity validation failed; inspect $logPath" }

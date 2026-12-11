@@ -72,6 +72,8 @@ public sealed class AntMovementEditor : Editor
         EditorGUILayout.HelpBox(Ant.VisualNavigationStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.ActiveSensingStatus, MessageType.None);
         EditorGUILayout.HelpBox(Ant.TrafficStatus, MessageType.None);
+        if (Ant.TrySenseQueen(out var queen))
+            EditorGUILayout.LabelField("Queen scent", $"{queen.Queen.name} ({queen.PresenceStrength:P0} presence, {queen.ExcavationDemand:P0} demand)");
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("FOOD TRAIL DETECTION", EditorStyles.boldLabel);
         EditorGUILayout.HelpBox(Ant.FoodTrailDetectionStatus, MessageType.None);

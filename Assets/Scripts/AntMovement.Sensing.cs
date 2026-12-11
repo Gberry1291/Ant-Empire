@@ -2,6 +2,8 @@
 
 public partial class AntMovement
 {
+    public bool TrySenseQueen(out QueenScentSample sample) => QueenAnt.TrySenseNearby(this, out sample);
+
     [Header("Active Sensory Sniffing")]
     [SerializeField, Min(.1f)] private float activeSensorySniffRadius = 4f;
     [SerializeField, Min(.1f)] private float activeSniffInterval = 3f;
