@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 
 [InitializeOnLoad]
-public static class QueenAntValidation
+public static partial class QueenAntValidation
 {
     private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
     private static IEnumerator checks;
@@ -133,22 +133,26 @@ public static class QueenAntValidation
 
         var dig = near.gameObject.AddComponent<AntExcavation>();
         Check(!dig.DigMode && !dig.HasDiggingTarget, "Scent enabled Dig Mode or reserved soil");
+        Set(queen, "scentRadius", .1f);
         dig.DigMode = true;
-        for (int i = 0; i < 240 && dig.SuccessfulExcavations == 0; i++)
-            dig.TryHandleFixedStep(.02f);
-        Check(dig.SuccessfulExcavations == 1, "Manually enabled worker could not excavate beside the queen");
-        float deadline = Time.realtimeSinceStartup + 3f;
-        while (queen.AccessibleArea <= accessible && Time.realtimeSinceStartup < deadline) yield return null;
-        Check(queen.AccessibleArea > accessible && queen.SpaceSatisfaction >= initial,
-            "Queen did not reassess after worker excavation");
+        dig.TryHandleFixedStep(.02f);
+        Check(!dig.QueenChamber && dig.ExcavationEffortId.HasValue, "Distant worker did not start a tunnel");
+        Set(queen, "scentRadius", 4f);
+        var other = Worker(founding.Layer.transform, new Vector2(-1.2f, .25f)).gameObject.AddComponent<AntExcavation>();
+        other.DigMode = true;
+        other.TryHandleFixedStep(.02f);
+        Check(other.QueenChamber && other.AssociatedQueen == queen && !other.ExcavationEffortId.HasValue &&
+            !other.HasDiggingTarget && dig.ExcavationEffortParticipants == 1, "Chamber worker joined tunnel or skipped approach");
+        UnityEngine.Object.DestroyImmediate(other.gameObject);
         UnityEngine.Object.DestroyImmediate(near.gameObject);
+        Debug.Log("QUEEN CHECK PASS: manual activation, scent range and independent chamber/tunnel membership");
 
         founding.TryExcavate(request.SoilCell);
         Call(queen, "RefreshAssessment");
         Check(queen.Request?.SoilCell != request.SoilCell, "Opened target was retained");
         Check(queen.SpaceSatisfaction > initial && queen.ExcavationDemand < 1f - initial,
             "Opening usable space did not improve satisfaction and reduce demand");
-        Debug.Log("QUEEN CHECK PASS: manual worker excavation, periodic reassessment and stale request invalidation");
+        Debug.Log("QUEEN CHECK PASS: space reassessment and stale request invalidation");
 
         var tunnel = Terrain(-51, 16, 2);
         var tunnelQueen = Place(prefab, tunnel.Layer.transform, Vector2.zero);
@@ -199,5 +203,11 @@ public static class QueenAntValidation
                 "Worker crossed an undersized passage or displaced the queen");
         }
         Debug.Log("QUEEN CHECK PASS: tunnel, irregular and open chambers, presence without demand, worker detour and nonpenetration");
+        CheckUnavailableFront(prefab);
+        foreach (int count in new[] { 1, 2, 4 })
+        {
+            var observation = ObserveChamber(prefab, count, 901 + count);
+            while (observation.MoveNext()) yield return observation.Current;
+        }
     }
 }

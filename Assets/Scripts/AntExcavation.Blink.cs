@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public sealed partial class AntExcavation
@@ -25,13 +25,14 @@ public sealed partial class AntExcavation
         entranceBlinkActive=true;entranceReentryArmed=false;
         entranceBlinkRemaining=Mathf.Max(0f,entranceBlinkDuration);
         carryingDirt=false;SuccessfulDirtDeposits++;
+        returningAfterDelivery = chamber;
         EntranceBlinkChanged?.Invoke(true);
     }
     private bool TickEntranceBlink(float deltaTime)
     {
         entranceBlinkRemaining-=deltaTime;
         if(entranceBlinkRemaining>0f)return true;
-        Vector2 inward=movement.SafeExcavationInwardHeading(-arrivalHeading,rememberedWorkingPosition-movement.ExcavationPosition);
+        Vector2 inward=movement.SafeExcavationInwardHeading(-arrivalHeading,ReturnDestination-movement.ExcavationPosition);
         if(inward.sqrMagnitude>.001f&&!movement.SynchronizeExcavationHeading(inward))inward=Vector2.zero;
         LastBlinkInwardHeading=inward;
         RestoreEntranceVisuals();CompletedEntranceBlinks++;

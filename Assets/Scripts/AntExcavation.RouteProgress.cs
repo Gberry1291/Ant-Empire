@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -19,19 +19,19 @@ public sealed partial class AntExcavation
         return usingPersonalRoute?pheromoneGuidanceActive?ReturnMode.PheromoneAssistedPersonalRoute:ReturnMode.PersonalRoute:pheromoneGuidanceActive?ReturnMode.PheromoneAssistedMemory:ReturnMode.DirectMemoryFallback;
     }
     public float TimeWithoutRouteProgress=>localRouteNoProgress;
-    public string ReturnNavigationStatus=>$"finalSite={rememberedWorkingPosition.ToString("F3")} immediateObjective={immediateNavigationObjective.ToString("F3")} waypoint={returnRouteCursor}/{routePointCount} waypointDistance={(returnRouteCursor>=0&&movement!=null?Vector2.Distance(movement.ExcavationPosition,PersonalRoutePoint(returnRouteCursor)):0f):F2} finalDistance={(movement!=null?Vector2.Distance(movement.ExcavationPosition,rememberedWorkingPosition):0f):F2} mode={CurrentReturnMode()} fallbackReason={returnFallbackReason} advanced={ReturnWaypointsAdvanced} lastAdvance={lastWaypointAdvanceReason} physicalWithoutRouteProgress={physicalMovementWithoutRouteProgress} routeWithoutFinalProgress={routeProgressWithoutFinalProgress} physicalStall={travelStallTime:F2}s localStall={localRouteNoProgress:F2}s finalStall={finalDestinationNoProgress:F2}s compression={RouteCompressionOperations} rawSamples={RouteRawSamples} saturation={RouteSaturationEvents} atCapacity={routePointCount==RouteMemoryCapacity} discarded={RouteDiscardedPoints} truncated={RouteRepresentationTruncated} originRetained={RouteOriginRepresented} endpointSpan={(routePointCount>1?Vector2.Distance(PersonalRoutePoint(0),PersonalRoutePoint(routePointCount-1)):0f):F2} journeyDistance={carriedRouteDistance:F2} memoryRevision={returnMemoryRevisionAtStart}->{ExcavationMemoryRevision} abandonment={lastReturnAbandonment}";
+    public string ReturnNavigationStatus=>$"finalSite={ReturnDestination.ToString("F3")} immediateObjective={immediateNavigationObjective.ToString("F3")} waypoint={returnRouteCursor}/{routePointCount} waypointDistance={(returnRouteCursor>=0&&movement!=null?Vector2.Distance(movement.ExcavationPosition,PersonalRoutePoint(returnRouteCursor)):0f):F2} finalDistance={(movement!=null?Vector2.Distance(movement.ExcavationPosition,ReturnDestination):0f):F2} mode={CurrentReturnMode()} fallbackReason={returnFallbackReason} advanced={ReturnWaypointsAdvanced} lastAdvance={lastWaypointAdvanceReason} physicalWithoutRouteProgress={physicalMovementWithoutRouteProgress} routeWithoutFinalProgress={routeProgressWithoutFinalProgress} physicalStall={travelStallTime:F2}s localStall={localRouteNoProgress:F2}s finalStall={finalDestinationNoProgress:F2}s compression={RouteCompressionOperations} rawSamples={RouteRawSamples} saturation={RouteSaturationEvents} atCapacity={routePointCount==RouteMemoryCapacity} discarded={RouteDiscardedPoints} truncated={RouteRepresentationTruncated} originRetained={RouteOriginRepresented} endpointSpan={(routePointCount>1?Vector2.Distance(PersonalRoutePoint(0),PersonalRoutePoint(routePointCount-1)):0f):F2} journeyDistance={carriedRouteDistance:F2} memoryRevision={returnMemoryRevisionAtStart}->{ExcavationMemoryRevision} abandonment={lastReturnAbandonment}";
     private void ResetReturnProgress()
     {
         localRouteNoProgress=finalDestinationNoProgress=0f;
         bestLocalRouteDistance=float.PositiveInfinity;
-        bestFinalDestinationDistance=Vector2.Distance(movement.ExcavationPosition,rememberedWorkingPosition);
+        bestFinalDestinationDistance=Vector2.Distance(movement.ExcavationPosition,ReturnDestination);
         progressWaypointIndex=returnRouteCursor;observedWaypointsAdvanced=ReturnWaypointsAdvanced;
         physicalMovementWithoutRouteProgress=routeProgressWithoutFinalProgress=false;
         lastReturnAbandonment="None";
     }
     private bool MeasureReturnProgress(float deltaTime,bool physicallyMoved)
     {
-        float finalDistance=Vector2.Distance(movement.ExcavationPosition,rememberedWorkingPosition);
+        float finalDistance=Vector2.Distance(movement.ExcavationPosition,ReturnDestination);
         bool finalProgress=finalDistance<bestFinalDestinationDistance-.03f;
         if(finalProgress){bestFinalDestinationDistance=finalDistance;finalDestinationNoProgress=0f;}else finalDestinationNoProgress+=deltaTime;
         float localDistance=returnRouteCursor>=0?Vector2.Distance(movement.ExcavationPosition,PersonalRoutePoint(returnRouteCursor)):finalDistance;
@@ -51,7 +51,7 @@ public sealed partial class AntExcavation
     private void RebaseReturnProgress()
     {
         Vector2 position=movement.ExcavationPosition;
-        bestFinalDestinationDistance=Vector2.Distance(position,rememberedWorkingPosition);
+        bestFinalDestinationDistance=Vector2.Distance(position,ReturnDestination);
         bestLocalRouteDistance=returnRouteCursor>=0
             ? Vector2.Distance(position,PersonalRoutePoint(returnRouteCursor))
             : bestFinalDestinationDistance;

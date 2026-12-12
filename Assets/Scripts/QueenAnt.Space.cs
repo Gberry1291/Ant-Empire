@@ -53,7 +53,7 @@ public sealed partial class QueenAnt
     private void AssessLocalSpace(Vector2 position)
     {
         SoilTerrainData soil = terrain.Data;
-        float radius = Mathf.Clamp(visionRadius, .25f, 10f);
+        float radius = AssessmentRadius;
         Vector2 extent = Vector2.one * radius;
         // Transform all bounding-box corners so rotated grids still cover the whole assessment disk.
         Vector2Int a = terrain.WorldToCell(position - extent);

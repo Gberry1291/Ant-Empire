@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -56,7 +56,7 @@ public sealed partial class AntExcavation
         {
             frontSearchActive = true;
             frontSearchOrigin = position;
-            initialSearchHeading = movement.ExcavationCurrentHeading.normalized;
+            initialSearchHeading = chamber ? outward : movement.ExcavationCurrentHeading.normalized;
             if (initialSearchHeading == Vector2.zero) initialSearchHeading = Vector2.down;
         }
 
@@ -80,7 +80,7 @@ public sealed partial class AntExcavation
             frontScanRemaining = Mathf.Max(.02f, workingSpaceReevaluationInterval) * (1f + .25f * stagger);
             if (!trafficOwnsMovement)
             {
-                if (effort == null && !seekIndependentEffort) SenseExcavationEffort();
+                if (!chamber && effort == null && !seekIndependentEffort) SenseExcavationEffort();
                 forward = ExcavationFrontDirection;
                 if (ChooseFrontSearchMovement(position, forward, stride, commitmentDistance, out face))
                     return true;

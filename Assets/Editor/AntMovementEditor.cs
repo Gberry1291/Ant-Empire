@@ -1,4 +1,4 @@
-﻿using UnityEditor;
+using UnityEditor;
 using UnityEngine;
 
 [CustomEditor(typeof(AntExcavation)), CanEditMultipleObjects]
@@ -15,6 +15,26 @@ public sealed class AntExcavationEditor : Editor
         EditorGUILayout.Space();
         EditorGUILayout.LabelField("Excavation Diagnostic Summary", EditorStyles.boldLabel);
         EditorGUILayout.LabelField("Digging status", excavation.DiggingStatus);
+        EditorGUILayout.LabelField("Excavation behavior", excavation.QueenChamber ? "Queen Chamber" : "Tunnel");
+        EditorGUILayout.LabelField("Reserved soil", excavation.HasDiggingTarget ? excavation.TargetCell.ToString() : "None");
+        if (excavation.QueenChamber)
+        {
+            var queen = excavation.AssociatedQueen;
+            EditorGUILayout.ObjectField("Associated queen", queen, typeof(QueenAnt), true);
+            EditorGUILayout.LabelField("Queen demand", queen ? queen.ExcavationDemand.ToString("P2") : "Unavailable");
+            EditorGUILayout.LabelField("Chamber phase", excavation.ChamberPhase);
+            EditorGUILayout.LabelField("Distance from queen", excavation.QueenDistance.ToString("F2"));
+            EditorGUILayout.LabelField("Within reference proximity", excavation.AtQueenReference.ToString());
+            EditorGUILayout.LabelField("Outward direction", excavation.OutwardDirection.ToString("F3"));
+            EditorGUILayout.LabelField("Chamber status", excavation.ChamberStatus);
+        }
+        else
+        {
+            EditorGUILayout.LabelField("Joined existing effort", excavation.JoinedExistingEffort.ToString());
+            EditorGUILayout.LabelField("Effort ID", excavation.ExcavationEffortId?.ToString() ?? "None");
+            EditorGUILayout.LabelField("Established direction", excavation.ExcavationEffortId.HasValue
+                ? excavation.ExcavationEffortDirection.ToString("F3") : "None");
+        }
         EditorGUILayout.LabelField("Last rejection", excavation.LastExcavationRejection.ToString());
         EditorGUILayout.LabelField("Suspected stall duration", $"{excavation.SuspectedStallDuration:F2} s");
         EditorGUILayout.LabelField("Detected stalls", excavation.TotalDetectedExcavationStalls.ToString());

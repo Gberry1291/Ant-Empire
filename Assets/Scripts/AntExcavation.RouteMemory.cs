@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -103,7 +103,7 @@ public sealed partial class AntExcavation
         {
             Vector2 point=Vector2.Lerp(from,to,(float)i/samples);
             if(Vector2.Distance(point,lastRouteDeposit)<spacing||!terrain.IsExcavated(terrain.WorldToCell(point)))continue;
-            if(grid!=null)grid.AddExcavationRoute(point,-segment.normalized,terrain);
+            if(!chamber && grid!=null)grid.AddExcavationRoute(point,-segment.normalized,terrain);
             AddPersonalRoutePoint(point);lastRouteDeposit=point;recordedRouteHeading=segment.normalized;
         }
     }

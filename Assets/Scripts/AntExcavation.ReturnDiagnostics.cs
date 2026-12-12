@@ -12,7 +12,7 @@ public sealed partial class AntExcavation
             stall.Returning = true;
             stall.ReturnStarted = stall.Clock - deltaTime;
             stall.InitialReturnDistance = stall.BestReturnDistance =
-                Vector2.Distance(stall.Before, rememberedWorkingPosition);
+                Vector2.Distance(stall.Before, ReturnDestination);
             stall.TrafficStarts = stall.TrafficEnds = stall.RepeatedPeerEncounters = 0;
             RecordStallStage(ExcavationWorkStage.ReturningToDigSite);
         }
@@ -26,7 +26,7 @@ public sealed partial class AntExcavation
             stall.ReturnClearance != clear || stall.ReturnBlocker != blocker)
         {
             string result = available ? "Handover available" : clear == false
-                ? "Terrain obstructed remembered approach" : clear == null
+                ? "Terrain obstructed approach" : clear == null
                     ? "Outside arrival ranges" : "No valid arrival";
             StallHistory(StallEvent.ReturnArrival, detail: result, peer: blocker);
         }
@@ -80,7 +80,7 @@ public sealed partial class AntExcavation
             stall.TrafficMode = trafficMode;
         }
         stall.TrafficInvolved |= movement.ExcavationTrafficActive || movement.ExcavationTrafficSteering;
-        float distance = Vector2.Distance(position, rememberedWorkingPosition);
+        float distance = Vector2.Distance(position, ReturnDestination);
         float net = Vector2.Distance(stall.Origin, position);
         float tolerance = Mathf.Clamp(movement.ExcavationNavigationRadius * .5f, .025f, .1f);
         bool advancing = distance < stall.BestReturnDistance - tolerance;
@@ -146,11 +146,11 @@ public sealed partial class AntExcavation
 
     private void AppendReturnStallDetails(StringBuilder report, Vector2 position)
     {
-        float distance = Vector2.Distance(position, rememberedWorkingPosition);
+        float distance = Vector2.Distance(position, ReturnDestination);
         string blocker = stall.ReturnBlocker == null ? "unavailable" :
             $"{stall.ReturnBlocker.GetEntityId()} ({stall.ReturnBlocker.ExcavationTrafficPeerWorkStage?.ToString() ?? "no excavation controller"})";
         report.AppendLine("RETURN NAVIGATION")
-            .AppendLine($"Returning for: {stall.Clock - stall.ReturnStarted:F2}s | Remembered position: {rememberedWorkingPosition:F3} | Distance: {distance:F3} | Immediate objective: {immediateNavigationObjective:F3}")
+            .AppendLine($"Returning for: {stall.Clock - stall.ReturnStarted:F2}s | {(chamber ? "Queen approach" : "Remembered position")}: {ReturnDestination:F3} | Distance: {distance:F3} | Immediate objective: {immediateNavigationObjective:F3}")
             .AppendLine($"Progress toward site: {stall.InitialReturnDistance - distance:F3} | Best distance: {stall.BestReturnDistance:F3} | Recovery attempts: {recoveryAttempts} | Lifetime recoveries: {totalRecoveries}")
             .AppendLine($"Ordinary arrival: {stall.OrdinaryArrival?.ToString() ?? "unavailable"} | Occupied-front arrival: {stall.OccupiedArrival == true} | Terrain interaction clear: {stall.ReturnClearance?.ToString() ?? "unavailable"} | Ant blocks approach: {stall.OccupiedArrival?.ToString() ?? "unavailable"} | Blocking ant: {blocker}")
             .AppendLine($"Handover available: {stall.ArrivalAvailable} | Handover completed: {workStage != ExcavationWorkStage.ReturningToDigSite} | Traffic starts: {stall.TrafficStarts} | Traffic endings: {stall.TrafficEnds} | Repeated encounters with same peer: {stall.RepeatedPeerEncounters}");

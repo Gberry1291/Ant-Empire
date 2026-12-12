@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -23,19 +23,22 @@ public sealed partial class AntExcavation
     public int SuccessfulExcavations { get; private set; }
     public int SuccessfulDirtDeposits { get; private set; }
     public int SuccessfulDigSiteReturns { get; private set; }
-    public string DirtCycleStatus => $"WorkCycle={workStage} carryingDirt={carryingDirt} rememberedWorkingPosition={(hasDigSite?rememberedWorkingPosition.ToString("F3"):"None")} rememberedCell={rememberedSoilCell} cellWorld={rememberedCellPosition.ToString("F3")} transportGoalActive={carryingDirt||workStage==ExcavationWorkStage.ReturningToDigSite} navigationGoal={cycleGoal.ToString("F3")} distance={(movement!=null?Vector2.Distance(movement.ExcavationPosition,cycleGoal):0f):F3} timeWithoutMovement={travelStallTime:F2}s recoveryAttempts={recoveryAttempts}/{MaxCycleRecoveryAttempts} totalRecoveries={totalRecoveries} waiting={Time.time<navigationWaitUntil} excavations={SuccessfulExcavations} deposits={SuccessfulDirtDeposits} returns={SuccessfulDigSiteReturns} failedReturns={FailedReturnAttempts} memoryRevision={ExcavationMemoryRevision} sensedRoute={sensedExcavationRoute:F3} pheromoneGuidance={pheromoneGuidanceActive} dominantGuidance={(movement!=null&&movement.ExcavationFollowingBorder?"Obstacle border override":usingPersonalRoute?pheromoneGuidanceActive?"Personal route + limited pheromone correction":"Personal route":pheromoneGuidanceActive?"Pheromone-assisted direct memory":"Personal site memory")} completedBlinks={CompletedEntranceBlinks} personalRoutePoints={routePointCount}/{RouteMemoryCapacity} localRouteCursor={returnRouteCursor} | {ReturnNavigationStatus}";
+    public string DirtCycleStatus => $"WorkCycle={workStage} carryingDirt={carryingDirt} rememberedWorkingPosition={(hasDigSite?rememberedWorkingPosition.ToString("F3"):"None")} rememberedCell={rememberedSoilCell} cellWorld={rememberedCellPosition.ToString("F3")} transportGoalActive={carryingDirt||workStage==ExcavationWorkStage.ReturningToDigSite} navigationGoal={cycleGoal.ToString("F3")} distance={(movement!=null?Vector2.Distance(movement.ExcavationPosition,cycleGoal):0f):F3} timeWithoutMovement={travelStallTime:F2}s recoveryAttempts={recoveryAttempts}/{MaxCycleRecoveryAttempts} totalRecoveries={totalRecoveries} waiting={Time.time<navigationWaitUntil} excavations={SuccessfulExcavations} deposits={SuccessfulDirtDeposits} returns={SuccessfulDigSiteReturns} failedReturns={FailedReturnAttempts} memoryRevision={ExcavationMemoryRevision} sensedRoute={sensedExcavationRoute:F3} pheromoneGuidance={pheromoneGuidanceActive} dominantGuidance={(movement!=null&&movement.ExcavationFollowingBorder?"Obstacle border override":usingPersonalRoute?pheromoneGuidanceActive?"Personal route + limited pheromone correction":"Personal route":pheromoneGuidanceActive?"Pheromone-assisted direct memory":chamber?"Queen approach":"Personal site memory")} completedBlinks={CompletedEntranceBlinks} personalRoutePoints={routePointCount}/{RouteMemoryCapacity} localRouteCursor={returnRouteCursor} | {ReturnNavigationStatus}";
 
     private void CompletedOwnExcavation(UndergroundTerrain owner, Vector2Int cell, Vector2 workingPosition)
     {
         if(carryingDirt) return;
         ResetFrontSearch("None");
+        if (chamber) outward = Vector2.zero;
         AdvanceExcavationEffort(cell, workingPosition);
         unableToParticipateSince = -1f;
         rememberedTerrain=owner;rememberedSoilCell=cell;
         rememberedCellPosition=owner.CellToWorldCenter(cell);rememberedWorkingPosition=workingPosition;
         hasDigSite=carryingDirt=true;SuccessfulExcavations++;ExcavationMemoryRevision++;
         StartCarriedRoute(workingPosition);
-        entranceReentryArmed=owner.Entrance!=null&&Vector2.Distance(workingPosition,owner.Entrance.position)>dirtDepositArrivalTolerance+movement.ExcavationRadius;
+        // A locally chosen chamber face can already be within delivery range.
+        entranceReentryArmed = chamber || (owner.Entrance != null &&
+            Vector2.Distance(workingPosition, owner.Entrance.position) > dirtDepositArrivalTolerance + movement.ExcavationRadius);
         ChangeWorkStage(ExcavationWorkStage.CarryingDirt,"Own work completed one cell; acquired one dirt load");
     }
     private void ChangeWorkStage(ExcavationWorkStage next,string reason)
@@ -48,14 +51,14 @@ public sealed partial class AntExcavation
             usingPersonalRoute = waypointLocallyClear = routeObjectiveWaiting = false;
             cycleGoal = immediateNavigationObjective = pheromoneImmediateObjective = Vector2.zero;
         }
-        else if(next!=workStage&&next!=ExcavationWorkStage.DepositingDirt)
+        else if(next!=workStage && next!=ExcavationWorkStage.DepositingDirt && !(chamber && movement.ExcavationTrafficSteering))
             movement.ClearTrafficManeuver("Excavation work stage changed");
         movement.EndExcavationCycleNavigation();
         workStage=next;
         lastWorkStageReason=reason;
         if(next!=ExcavationWorkStage.ReturningToDigSite){pheromoneGuidanceActive=false;sensedExcavationRoute=0f;}
         if(next==ExcavationWorkStage.ReturningToDigSite)BeginRouteReturn();
-        if(next==ExcavationWorkStage.ReturningToDigSite)cycleGoal=rememberedWorkingPosition;
+        if(next==ExcavationWorkStage.ReturningToDigSite)cycleGoal=ReturnDestination;
         else if((next==ExcavationWorkStage.CarryingDirt||next==ExcavationWorkStage.DepositingDirt)&&terrain!=null&&terrain.Entrance!=null)cycleGoal=terrain.Entrance.position;
         travelStallTime=0f;recoveryDistance=0f;recoveryAttempts=0;navigationWaitUntil=0f;
         trafficProgressGraceUsed=0f;TrafficProgressSuspended=false;
@@ -71,18 +74,16 @@ public sealed partial class AntExcavation
         bool transporting=carryingDirt||workStage==ExcavationWorkStage.ReturningToDigSite;
         if(!transporting)return false;
         if(hasTarget)ClearTarget("Dirt transport suspends soil selection");
-        if(rememberedTerrain!=terrain)
-        { return true; }
-        if(terrain.Entrance==null)
-        { return true; }
         bool returning=workStage==ExcavationWorkStage.ReturningToDigSite;
+        bool toQueen=returning && chamber;
+        if (!toQueen && (rememberedTerrain != terrain || terrain.Entrance == null)) return true;
         if(carryingDirt&&Vector2.Distance(movement.ExcavationPosition,terrain.Entrance.position)>dirtDepositArrivalTolerance+movement.ExcavationRadius)entranceReentryArmed=true;
-        cycleGoal=returning?rememberedWorkingPosition:(Vector2)terrain.Entrance.position;
+        cycleGoal=returning?ReturnDestination:(Vector2)terrain.Entrance.position;
         float tolerance=Mathf.Max(.05f,returning?digSiteArrivalTolerance:dirtDepositArrivalTolerance);
         Vector2 position = movement.ExcavationPosition;
         float distance = Vector2.Distance(position, cycleGoal);
-        bool withinArrival = distance <= tolerance;
-        bool withinFront = returning && WithinOccupiedFrontRange(distance);
+        bool withinArrival = toQueen ? AtQueenReference : distance <= tolerance;
+        bool withinFront = returning && !toQueen && WithinOccupiedFrontRange(distance);
         bool? clear = withinArrival || withinFront ? movement.ExcavationInteractionClear(position, cycleGoal) : (bool?)null;
         bool arrived = withinArrival && clear == true;
         bool? occupiedFront = null;
@@ -93,6 +94,11 @@ public sealed partial class AntExcavation
             RecordReturnArrival(arrived, occupiedFront, clear, blockingAnt);
         if (returning && (arrived || occupiedFront == true))
         {
+            if (toQueen)
+            {
+                BeginOutwardSearch();
+                return true;
+            }
             SuccessfulDigSiteReturns++;
             ChangeWorkStage(ExcavationWorkStage.SeekingSoil, occupiedFront == true
                 ? "Returned to excavation front with occupied remembered approach"
@@ -109,7 +115,7 @@ public sealed partial class AntExcavation
         }
         if(workStage==ExcavationWorkStage.DepositingDirt)
             ChangeWorkStage(ExcavationWorkStage.CarryingDirt,"Entrance contact lost before deposit");
-        if(Time.time<navigationWaitUntil){return true;}
+        if(Time.time<navigationWaitUntil && !(chamber && movement.ExcavationTrafficSteering)){return true;}
         if(navigationWaitUntil>0f)
         { navigationWaitUntil=0f;recoveryAttempts=0;travelStallTime=0f;travelProgressAnchor=movement.ExcavationPosition; }
         Vector2 before=movement.ExcavationPosition;
@@ -155,6 +161,7 @@ public sealed partial class AntExcavation
     internal void NotifyCycleBorderFailure(string reason) => BeginCycleRecovery("Existing border recovery: "+reason);
     private void BeginCycleRecovery(string reason)
     {
+        if (chamber && movement.ExcavationTrafficSteering) return;
         movement.ClearTrafficManeuver("Excavation navigation recovery");
         routeSuppressedUntil=Time.time+5f;pheromoneGuidanceActive=false;
         if(workStage==ExcavationWorkStage.ReturningToDigSite)CoolDownFailedReturnObjective();

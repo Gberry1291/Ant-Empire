@@ -1,8 +1,43 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEngine;
 
 public sealed partial class AntExcavation
 {
+    [SerializeField, Tooltip("Tunnel only. Join the oldest active effort in this underground terrain regardless of trail visibility or congestion.")]
+    private bool alwaysJoinExistingEffort = true;
+    private bool awaitingTrail;
+    public bool JoinedExistingEffort => effort != null && joinedEffort;
+
+    private void CoordinateTunnel()
+    {
+        if (effort != null || !alwaysJoinExistingEffort) return;
+        var active = terrain.ActiveExcavationEffort;
+        if (active == null) return;
+        ResetFrontSearch("Seeking local excavation trail");
+        seekIndependentEffort = false;
+        awaitingTrail = true;
+        SetExcavationEffort(active, true, "Joined active effort in this underground world");
+    }
+
+    // The world provides membership only. Acquire a local marker before searching for soil.
+    private bool WaitForLocalTrail(float deltaTime)
+    {
+        if (!awaitingTrail) return false;
+        frontScanRemaining -= deltaTime;
+        if (frontScanRemaining <= 0f)
+        {
+            if (TrySenseLocalMarker(effort, out var marker))
+            {
+                localFrontier = marker.Position;
+                awaitingTrail = false;
+                return false;
+            }
+            frontScanRemaining = workingSpaceReevaluationInterval;
+        }
+        movement.StepExcavationSearchTraffic(movement.ExcavationCurrentHeading, deltaTime, 0f, false);
+        return true;
+    }
+
     [SerializeField, Min(0f), Tooltip("Local sensing radius for active directional excavation markers in Dig Mode.")]
     private float excavationTrailSensingRange = 2f;
     [SerializeField, Min(.5f), Tooltip("Seconds without a reachable target or approach progress before a joining ant can seek an independent effort.")]
@@ -21,15 +56,15 @@ public sealed partial class AntExcavation
     private float unableToParticipateSince = -1f, bestTrailDistance;
     private string effortResult = "Not started", selectionReason = "None";
 
-    private void SenseExcavationEffort()
+    private bool TrySenseLocalMarker(ExcavationEffort requiredEffort, out UndergroundTerrain.ExcavationMarker choice)
     {
-        if (effort != null) return;
         terrain.SenseExcavationMarkers(movement.ExcavationPosition, excavationTrailSensingRange, sensedMarkers);
 
         float nearest = float.PositiveInfinity;
-        UndergroundTerrain.ExcavationMarker choice = default;
+        choice = default;
         foreach (var marker in sensedMarkers)
         {
+            if (requiredEffort != null && marker.Effort != requiredEffort) continue;
             float distance = (marker.Position - movement.ExcavationPosition).sqrMagnitude;
             if (distance >= nearest || !movement.ExcavationNavigationSegmentClear(movement.ExcavationPosition, marker.Position))
                 continue;
@@ -37,7 +72,12 @@ public sealed partial class AntExcavation
             choice = marker;
         }
 
-        if (choice.Effort == null) return;
+        return choice.Effort != null;
+    }
+
+    private void SenseExcavationEffort()
+    {
+        if (effort != null || !TrySenseLocalMarker(null, out var choice)) return;
         localFrontier = choice.Position;
         SetExcavationEffort(choice.Effort, true, "Joined a locally reachable active trail");
     }
@@ -53,12 +93,12 @@ public sealed partial class AntExcavation
 
     private void EndExcavationEffort(string reason)
     {
+        awaitingTrail = false;
         ResetFrontSearch("None");
         followingExcavationTrail = false;
         if (effort == null) return;
         var previous = effort;
         previous.Leave();
-        if (!previous.Active && previous.Terrain != null) previous.Terrain.RemoveExcavationMarkers(previous);
         effort = null;
         unableToParticipateSince = -1f;
         effortResult = reason;
@@ -114,7 +154,7 @@ public sealed partial class AntExcavation
 
     private void ObserveEffortSelectionFailure(string reason)
     {
-        if (effort == null || !joinedEffort) return;
+        if (alwaysJoinExistingEffort || effort == null || !joinedEffort) return;
         if (unableToParticipateSince < 0f) unableToParticipateSince = Time.time;
         if (Time.time - unableToParticipateSince < excavationEffortPatience) return;
         EndExcavationEffort("Participation patience expired: " + reason);

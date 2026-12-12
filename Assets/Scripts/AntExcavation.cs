@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 /// <summary>Manually selected digging behavior over reusable cell-owned excavation mechanics.</summary>
 [RequireComponent(typeof(AntMovement)), DisallowMultipleComponent]
@@ -38,7 +38,7 @@ public sealed partial class AntExcavation : MonoBehaviour
     public bool IsDigging => digging;
     public Vector2Int TargetCell => target;
     public UndergroundTerrain TargetTerrain => targetTerrain;
-    public string DiggingStatus => entranceBlinkActive ? "Entrance blink (depositing dirt)" : carryingDirt ? workStage == ExcavationWorkStage.DepositingDirt ? "Depositing dirt at entrance" : "Carrying dirt to entrance" : workStage == ExcavationWorkStage.ReturningToDigSite ? "Returning to remembered excavation area" : digging ? (workStage == ExcavationWorkStage.Excavating ? "Digging " + target : "Aligning toward soil") : hasTarget ? "Aligning toward soil" : modeActive ? frontSearchResult : "Dig Mode inactive";
+    public string DiggingStatus => chamber ? ChamberPhase : entranceBlinkActive ? "Entrance blink (depositing dirt)" : carryingDirt ? workStage == ExcavationWorkStage.DepositingDirt ? "Depositing dirt at entrance" : "Carrying dirt to entrance" : workStage == ExcavationWorkStage.ReturningToDigSite ? "Returning to remembered excavation area" : digging ? (workStage == ExcavationWorkStage.Excavating ? "Digging " + target : "Aligning toward soil") : hasTarget ? "Aligning toward soil" : modeActive ? frontSearchResult : "Dig Mode inactive";
 
     private void OnEnable()
     {
@@ -74,11 +74,15 @@ public sealed partial class AntExcavation : MonoBehaviour
         if (!logExcavationStalls && stall != null) stall = null;
         if (!Eligible()) { LeaveMode(eligibilityFailure); return false; }
         if (effort != null && effort.Terrain != terrain) EndExcavationEffort("Excavation terrain changed");
+
         if (!modeActive)
         {
             modeActive = true;
             movement.BeginExcavationAction();
+            SelectExcavationBehavior();
         }
+        if (!chamber) CoordinateTunnel();
+        else if (ChamberFinished(deltaTime)) return true;
         bool observeReturn = logExcavationStalls && workStage == ExcavationWorkStage.ReturningToDigSite;
         if (observeReturn) BeginReturnStallStep(deltaTime);
         if (HandleDirtCycle(deltaTime))
@@ -87,6 +91,7 @@ public sealed partial class AntExcavation : MonoBehaviour
             else EndStallObservation();
             return true;
         }
+        if (WaitForLocalTrail(deltaTime)) return true;
         if (logExcavationStalls) BeginStallStep(deltaTime);
         if (hasTarget && (targetTerrain != terrain || targetTerrain.Data.ReservationOwner(target.x,target.y) != this))
             ClearTarget(targetTerrain != terrain ? "Terrain/world changed" : "Reservation lost");
@@ -97,6 +102,9 @@ public sealed partial class AntExcavation : MonoBehaviour
             !TryExposedFace(target, exposedCell, position, out face)))
             ClearTarget("Committed face no longer accessible from the current position");
 
+        // A committed face can become invalid after this tick's demand check.
+        if (chamber && !hasTarget && ((demandSatisfied && ChamberFinished(deltaTime)) || RetryExploration(deltaTime)))
+            return true;
         if (!hasTarget && !StepFrontSearch(deltaTime, out face))
         {
             if (logExcavationStalls) ObserveStallStep(false);
@@ -151,10 +159,16 @@ public sealed partial class AntExcavation : MonoBehaviour
         modeActive = false;
 
         SuspendDirtNavigation();
+        if (chamber && !carryingDirt && (!returningAfterDelivery || demandSatisfied))
+        {
+            workStage = ExcavationWorkStage.SeekingSoil;
+            ClearChamber();
+        }
         EndStallObservation();
     }
     private void OnDrawGizmosSelected()
     {
+        DrawChamberGizmos();
         if (hasFrontWaypoint)
         {
             Gizmos.color = Color.cyan;

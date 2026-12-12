@@ -48,6 +48,7 @@ public sealed partial class QueenAnt : MonoBehaviour
     public float SpaceSatisfaction { get; private set; }
     public float ExcavationDemand => validPlacement ? 1f - SpaceSatisfaction : 0f;
     public ExcavationRequest? Request { get; private set; }
+    public float AssessmentRadius => Mathf.Clamp(visionRadius, .25f, 10f);
     public float BodyRadius => physicalDiameter * .5f;
 
     private void OnEnable()

@@ -138,11 +138,13 @@ if ($ExcavationReturn) {
     $validationMethod = 'ExcavationReturnValidation.Run'
     $logPath = Join-Path $repositoryPath 'Temp\ExcavationReturnValidation.log'
 }
-if ($QueenAnt) {
+if ($QueenAnt -or $AutonomousExcavation -or $ExcavationTrafficBenchmark -or $ExcavationTrafficBenchmarkWithStalls) {
     New-Item -ItemType Directory -Path "$validationPath\Assets\Prefabs", "$validationPath\Assets\Art" -Force | Out-Null
     Copy-Item -LiteralPath "$repositoryPath\Assets\Prefabs\QueenAnt.prefab", "$repositoryPath\Assets\Prefabs\QueenAnt.prefab.meta" -Destination "$validationPath\Assets\Prefabs"
     Copy-Item -LiteralPath "$repositoryPath\Assets\Art\QueenAnt.png", "$repositoryPath\Assets\Art\QueenAnt.png.meta" -Destination "$validationPath\Assets\Art"
-    Copy-Item -LiteralPath "$repositoryPath\Assets\Editor\QueenAntEditor.cs", "$repositoryPath\Assets\Editor\AntMovementEditor.cs", "$PSScriptRoot\QueenAntValidation.cs" -Destination "$validationPath\Assets\Editor"
+}
+if ($QueenAnt) {
+    Copy-Item -LiteralPath "$repositoryPath\Assets\Editor\QueenAntEditor.cs", "$repositoryPath\Assets\Editor\AntMovementEditor.cs", "$PSScriptRoot\QueenAntValidation.cs", "$PSScriptRoot\QueenChamberValidation.cs" -Destination "$validationPath\Assets\Editor"
     $validationMethod = 'QueenAntValidation.Run'
     $logPath = Join-Path $repositoryPath 'Temp\QueenAntValidation.log'
 }

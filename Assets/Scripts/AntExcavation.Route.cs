@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -31,7 +31,8 @@ public sealed partial class AntExcavation
         returnRouteCursor=routePointCount-1;ReturnWaypointsAdvanced=0;lastWaypointAdvanceReason="None";
         failedReturnWaypoint=-1;failedReturnWaypointUntil=0f;
         routeSenseTimer=0f;returnLastHeading=Vector2.zero;pheromoneGuidanceActive=false;
-        immediateNavigationObjective=rememberedWorkingPosition;
+        immediateNavigationObjective=ReturnDestination;
+        if (chamber && !returningAfterDelivery) returnRouteCursor = -1;
         ResetReturnProgress();
     }
     private void AdvanceReturnWaypoint(string reason)
@@ -46,6 +47,11 @@ public sealed partial class AntExcavation
         float reached=Mathf.Max(.04f,Mathf.Min(.08f,movement.ExcavationNavigationRadius*.5f));
         while(returnRouteCursor>=0&&Vector2.Distance(position,PersonalRoutePoint(returnRouteCursor))<=reached)
             AdvanceReturnWaypoint("physically reached waypoint");
+        // Keep useful entrance-side bends, but never follow the route back to the dig site.
+        if (chamber && returnRouteCursor >= 0 &&
+            (returnRouteCursor == 0 || movement.ExcavationNavigationSegmentClear(position, ReturnDestination) ||
+             Vector2.Distance(PersonalRoutePoint(returnRouteCursor), QueenPosition) > QueenDistance + .05f))
+            returnRouteCursor = -1;
         if(returnRouteCursor>=0)
         {
             Vector2 waypoint=PersonalRoutePoint(returnRouteCursor);
@@ -56,7 +62,7 @@ public sealed partial class AntExcavation
             if(cooling)
             {
                 int older=returnRouteCursor-1;
-                if(older>=0&&!gap&&Vector2.Distance(position,PersonalRoutePoint(older))<=Mathf.Max(.1f,excavationRouteSensingRadius)&&movement.ExcavationNavigationSegmentClear(position,PersonalRoutePoint(older)))
+                if(older>=(chamber ? 1 : 0)&&!gap&&Vector2.Distance(position,PersonalRoutePoint(older))<=Mathf.Max(.1f,excavationRouteSensingRadius)&&movement.ExcavationNavigationSegmentClear(position,PersonalRoutePoint(older)))
                 {AdvanceReturnWaypoint("safely bypassed failed local objective with a navigation-footprint-clear shortcut");waypoint=PersonalRoutePoint(returnRouteCursor);clear=true;gap=false;}
                 else {routeObjectiveWaiting=true;returnFallbackReason="Failed waypoint is temporarily cooled down; no safe local bypass";immediateNavigationObjective=waypoint;return Vector2.zero;}
             }
@@ -71,15 +77,16 @@ public sealed partial class AntExcavation
             }
             returnFallbackReason="Truncated route link cannot yet be reconnected by a locally clear segment";
         }
-        immediateNavigationObjective=rememberedWorkingPosition;
-        waypointLocallyClear=movement.ExcavationNavigationSegmentClear(position,rememberedWorkingPosition);
-        return (rememberedWorkingPosition-position).normalized;
+        immediateNavigationObjective=ReturnDestination;
+        waypointLocallyClear=movement.ExcavationNavigationSegmentClear(position,ReturnDestination);
+        return (ReturnDestination-position).normalized;
     }
     private Vector2 ReturnGuidance(float deltaTime)
     {
         Vector2 position=movement.ExcavationPosition;
         // Resolve on every tick, including the pheromone timer's cached path.
         Vector2 personalCue=ResolvePersonalRoute();
+        if(chamber){pheromoneGuidanceActive=false;return personalCue;}
         if(routeObjectiveWaiting){pheromoneGuidanceActive=false;return Vector2.zero;}
         if(usingPersonalRoute&&Vector2.Distance(position,immediateNavigationObjective)<Mathf.Max(.2f,movement.ExcavationNavigationRadius*2f))
         {pheromoneGuidanceActive=false;return personalCue;}
@@ -99,7 +106,7 @@ public sealed partial class AntExcavation
         routeSenseTimer=.15f;
         pheromoneGuidanceActive=false;sensedExcavationRoute=0f;
         var grid=RouteGrid();float radius=Mathf.Max(.1f,excavationRouteSensingRadius);
-        if(grid!=null&&Time.time>=routeSuppressedUntil&&excavationRouteFollowingInfluence>0f&&Vector2.Distance(position,rememberedWorkingPosition)>digSiteArrivalTolerance*1.5f)
+        if(grid!=null&&Time.time>=routeSuppressedUntil&&excavationRouteFollowingInfluence>0f&&Vector2.Distance(position,ReturnDestination)>digSiteArrivalTolerance*1.5f)
         {
             float best=-1f;Vector2 selected=Vector2.zero;
             for(int i=0;i<9;i++)

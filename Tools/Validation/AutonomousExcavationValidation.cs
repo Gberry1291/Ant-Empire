@@ -410,7 +410,7 @@ public static class AutonomousExcavationValidation
             while (!load.isDone) yield return null;
             var scene = SceneManager.GetSceneByPath(scenePath);
             var workers = UnityEngine.Object.FindObjectsByType<AntExcavation>();
-            AntExcavation template = Array.Find(workers, ant => ant.DigMode &&
+            AntExcavation template = Array.Find(workers, ant =>
                 ant.GetComponentInParent<WorldLayer>().LevelId == -1);
             Check(template != null, "Benchmark scene has no underground worker template");
             foreach (var worker in workers)
@@ -839,6 +839,7 @@ public static class AutonomousExcavationValidation
             (ExcavationRejectionReason)typeof(AntMovement).GetProperty("ExcavationStanceRejection", F).GetValue(aActor)
                 == ExcavationRejectionReason.OtherAntBlocking, "Occupied stance was classified as terrain blockage");
         var distant = Ant(world, new Vector2(-1.31f,.25f), Vector2.up);
+        Set(distant, "alwaysJoinExistingEffort", false);
         Check(distant.TryHandleFixedStep(.02f) && distant.HasDiggingTarget &&
             distant.ExcavationEffortId.HasValue && distant.ExcavationEffortId != a.ExcavationEffortId &&
             Vector2.Dot(distant.ExcavationEffortDirection, Vector2.left) > .99f,
@@ -931,10 +932,12 @@ public static class AutonomousExcavationValidation
         AntExcavation authored=null;
         var undergroundWorkers = UnityEngine.Object.FindObjectsByType<AntExcavation>();
         foreach (var candidate in undergroundWorkers)
-            if (candidate.GetComponentInParent<WorldLayer>().LevelId == -1 && candidate.DigMode)
+            if (candidate.GetComponentInParent<WorldLayer>().LevelId == -1)
             { authored = candidate; break; }
         Check(authored!=null,"Saved ant missing excavation component");authored.DigMode=false;
         // This fixture measures a lone worker even when the scene has test ants.
+        foreach (var queen in authored.GetComponentInParent<WorldLayer>().GetComponentsInChildren<QueenAnt>())
+            queen.gameObject.SetActive(false);
         foreach (var candidate in undergroundWorkers)
             if (candidate != authored && candidate.GetComponentInParent<WorldLayer>().LevelId == -1)
                 candidate.gameObject.SetActive(false);

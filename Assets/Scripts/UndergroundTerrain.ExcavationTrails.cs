@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -21,8 +21,15 @@ internal sealed class ExcavationEffort
     }
 
     internal float Progress(Vector2 position) => Vector2.Dot(position - Origin, Direction);
-    internal void Join() => Participants++;
-    internal void Leave() => Participants--;
+    internal void Join()
+    {
+        if (++Participants == 1) Terrain.RegisterExcavationEffort(this);
+    }
+
+    internal void Leave()
+    {
+        if (--Participants == 0 && Terrain != null) Terrain.UnregisterExcavationEffort(this);
+    }
 
     internal void Advance(Vector2 position)
     {
@@ -62,8 +69,14 @@ public sealed partial class UndergroundTerrain
         effort.MarkerCells.Add(cell);
     }
 
-    internal void RemoveExcavationMarkers(ExcavationEffort effort)
+    // Membership is independent of marker visibility and local reachability.
+    private readonly List<ExcavationEffort> activeEfforts = new List<ExcavationEffort>();
+    internal ExcavationEffort ActiveExcavationEffort => activeEfforts.Count == 0 ? null : activeEfforts[0];
+    internal void RegisterExcavationEffort(ExcavationEffort effort) => activeEfforts.Add(effort);
+
+    internal void UnregisterExcavationEffort(ExcavationEffort effort)
     {
+        activeEfforts.Remove(effort);
         foreach (var cell in effort.MarkerCells)
         {
             var markers = excavationMarkers[cell];

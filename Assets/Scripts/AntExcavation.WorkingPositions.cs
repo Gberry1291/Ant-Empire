@@ -1,4 +1,4 @@
-﻿using UnityEngine;
+using UnityEngine;
 
 public sealed partial class AntExcavation
 {
@@ -27,7 +27,7 @@ public sealed partial class AntExcavation
         for (int x = min.x; x <= max.x; x++)
         {
             var cell = new Vector2Int(x, y);
-            if (!terrain.IsSolid(cell)) continue;
+            if (!terrain.IsSolid(cell) || (chamber && !RelevantToQueen(cell))) continue;
             foundSolid = true;
             if (stall != null) stall.Candidates++;
             if (terrain.Data.IsProtected(x, y)) { RejectExcavation(ExcavationRejectionReason.Protected); continue; }
@@ -72,8 +72,8 @@ public sealed partial class AntExcavation
         targetTerrain = terrain;
         hasTarget = true;
         targetTerrain.Data.CellChanged += TargetChanged;
-        selectionReason = effort == null ? "First committed face" : bestForward ? "Forward face" : "Lateral face";
-        if (effort == null)
+        selectionReason = chamber ? "Local chamber face" : effort == null ? "First committed face" : bestForward ? "Forward face" : "Lateral face";
+        if (!chamber && effort == null)
         {
             localFrontier = position;
             var created = new ExcavationEffort(terrain, position, contact - position);
