@@ -4,8 +4,8 @@
 
 1. Open SampleScene, enter Play Mode and select the basement. Keep a stationary queen in an open, accessible part of the chamber with a clear path to the nest entrance. Check that her excavation demand is positive.
 2. Select an underground worker in scent range. Enable **Dig Mode** on **Ant Excavation**. Repeat with two and four workers. Ants remain under manual control for activation.
-3. Inspect **Excavation behavior**, **Associated queen**, **Queen demand**, **Chamber phase**, **Distance from queen**, **Within reference proximity**, **Outward direction**, **Reserved soil** and **Chamber status**. Enable Gizmos in the Scene view and select one worker to see its yellow reference range and cyan outward ray.
-4. Watch a worker deposit dirt. Its phase should change to **Returning to queen**. A fresh outward direction appears once it reaches her vicinity.
+3. Inspect **Chamber phase**, **Exploration direction** and **Reserved soil**. Enable **Show Chamber Gizmos** and Scene view Gizmos to see the selected worker's yellow reference range and cyan heading ray.
+4. Watch a worker deposit dirt. Its phase should change to **Returning to queen**. A fresh random direction appears once it reaches her vicinity.
 5. Lower the queen's desired accessible space and desired directional availability to their minimum values while a worker is digging. Once demand reaches zero, allow time for the last committed work and entrance blinks. The workers remain in **Demand satisfied** until you toggle Dig Mode off and on.
 6. To test tunnels, disable the queen or move a worker out of scent range before enabling Dig Mode. Inspect its effort ID and direction. The **Always Join Existing Effort** checkbox applies only to tunnels.
 
@@ -14,15 +14,20 @@
 | Inspector field | Default | Effect |
 |---|---:|---|
 | Queen Reference Proximity | 0.45 world units | Extra arrival allowance beyond the two footprint radii |
-| Chamber Exploration Seconds | 5 | Investigation time before regrouping. Traffic steering pauses this timer |
-| Show Chamber Gizmos | Off | Draw the reference range and outward heading for the selected worker |
+| Chamber Exploration Seconds | 5 | Active time to investigate one heading, including queen detours |
+| Max Border Exploration Distance | 3 world units | Cumulative wall travel per attempt, excluding traffic maneuvers |
+| Show Chamber Gizmos | Off | Draw the reference range and exploration heading for the selected worker |
 | Always Join Existing Effort | On | Join the oldest active tunnel effort in the terrain and wait for a local trail if necessary |
 
 ## Behavior
 
 A worker samples queen scent on entry to Dig Mode. Positive demand selects chamber behavior even if a tunnel effort exists. It retains the queen through delivery, including beyond scent range. The queen's existing request remains available for diagnostics. Chamber workers read no target cell, approach or preferred direction from it.
 
-Workers approach from their current bearing and check footprint clearance toward the near side of the queen. Each worker rotates its own outward bearing by a random angle between -78 and +78 degrees. Normal front search can adjust laterally. Only locally reachable faces with cell centers inside the assessment radius are eligible. The radius does not constrain travel. Workers regroup after an unsuccessful search or when they travel beyond the useful area. There is no guarantee that all headings will be sampled or that the resulting space will be symmetrical.
+Each attempt samples one uniform world-space heading over 360 degrees. The cyan ray stays on that heading while the worker steps around the queen. The worker resumes that bearing once the queen is behind it. There is no sector assignment or history.
+
+When a wall blocks a step and no nearby face can be reserved, the worker chooses one available tangent, randomly if both are open. It keeps the wall on that side and uses local surface normals and diagonal probes to follow corners. Each soil scan still checks the working stance, reservations, protection, reach and queen assessment radius. Temporary movement outside the radius is allowed.
+
+Watch **Exploring border**, **Follow direction**, both distance fields and **Last exploration restart**. Shorten the distance setting to see the worker leave a busy wall sooner. During border exploration the distance budget replaces the heading timer. On exhausting the budget or making no progress for 1.5 active seconds, the worker clears its temporary heading and returns to the queen. Traffic waiting, yielding and retreat pause the search limits.
 
 The same physical work, reservations, cargo, entrance blink, traffic and recovery routines serve both behaviors. Chamber workers retain their recorded route and can use entrance-side bends until a direct approach opens or the route leads away from the queen. They skip the old dig-site endpoint and directional excavation pheromones. Tunnel workers still return to remembered work.
 
@@ -34,17 +39,43 @@ Run the repository's Tools/Validation/Run-BorderValidation.ps1 with -QueenAnt fo
 
 | Files | Responsibility |
 |---|---|
-| Assets/Scripts/AntExcavation.Chamber.cs and its .meta file (new) | Association, approach, exploration, completion, status and Gizmos |
+| Assets/Scripts/AntExcavation.Chamber.cs | Association, approach, exploration, completion, status and Gizmos |
+| Assets/Scripts/AntExcavation.ChamberBorder.cs and its .meta file (new), AntMovement.Excavation.cs | Local obstacle sensing, queen detour and wall following |
 | Assets/Scripts/AntExcavation.cs, AntExcavation.Effort.cs, AntExcavation.FrontSearch.cs, AntExcavation.WorkingPositions.cs | Manual selection, tunnel coordination and local work |
 | Assets/Scripts/AntExcavation.Cycle.cs, AntExcavation.Blink.cs | Shared delivery, arrival and handover |
 | Assets/Scripts/AntExcavation.Route.cs, AntExcavation.RouteMemory.cs, AntExcavation.RouteProgress.cs, AntExcavation.ReturnDiagnostics.cs | Destination, route use, progress and stall reporting |
 | Assets/Scripts/QueenAnt.cs, QueenAnt.Space.cs | Expose the same clamped assessment radius used by the queen |
 | Assets/Scripts/UndergroundTerrain.ExcavationTrails.cs | Tunnel effort membership and cleanup |
 | Assets/Editor/AntMovementEditor.cs | Worker Inspector |
-| Tools/Validation/QueenChamberValidation.cs (new), QueenAntValidation.cs, AutonomousExcavationValidation.cs, Run-BorderValidation.ps1 | Simulations, regression fixtures and isolated project setup |
-| Docs/QueenChamberExcavation.md (new) | Setup, behavior and observation notes |
+| Tools/Validation/QueenChamberValidation.cs, QueenAntValidation.cs, AutonomousExcavationValidation.cs, Run-BorderValidation.ps1 | Simulations, regression fixtures and isolated project setup |
+| Docs/QueenChamberExcavation.md | Setup, behavior and observation notes |
 
-## Play Mode observations
+## Full-circle exploration results
+
+Unity 6000.6.4f1 tested a stationary queen with a single offset delivery entrance, an existing passage and initial satisfaction of 62.5%. The fixture used 0.6 seconds of work per cell. Each run began with 10.5 square units of accessible area. The counts below come from opened cells, with quadrants measured only after the simulation.
+
+| Workers / seed | Seconds | Attempts | Cells / deliveries | Border reservations | SW / SE / NW / NE | Satisfaction | Stall alerts |
+|---|---:|---:|---:|---:|---|---:|---:|
+| 1 / 902 | 79.7 | 14 | 14 / 14 | 1 | 5 / 4 / 2 / 3 | 81.8%* | 0 |
+| 2 / 903 | 67.0 | 26 | 26 / 26 | 2 | 9 / 7 / 7 / 3 | 100% | 0 |
+| 4 / 905 | 43.6 | 28 | 27 / 27 | 0 | 7 / 5 / 8 / 7 | 100% | 1 |
+| 1 / 1352 | 80.3 | 18 | 18 / 18 | 2 | 8 / 4 / 3 / 3 | 87.8%* | 0 |
+| 2 / 1353 | 72.9 | 26 | 26 / 26 | 2 | 13 / 4 / 8 / 1 | 100% | 1 |
+| 4 / 1355 | 40.7 | 28 | 26 / 26 | 1 | 9 / 6 / 7 / 4 | 100% | 0 |
+
+\* Single-worker percentages were measured before the fixture lowered demand during committed work after 75 seconds. Both workers finished their last deliveries. All four multi-worker runs reached satisfaction naturally. No search exhausted its budget in these six runs. Three searches ended without digging when the colony reached satisfaction. Both stall alerts cleared. No fixture detected a stale reservation, overlap, abandoned load or excavation outside the radius.
+
+The single-worker run with seed 902 spread activity across four quadrants, compared with three in the original run below. It completed fewer deliveries. Sampling a uniform heading does not guarantee uniform excavation or increased throughput. Wall availability, traffic and worker position still matter.
+
+### Targeted checks
+
+- From one position south of the queen, 1,200 headings populated every 30-degree bin with 77 to 115 samples. A forced northward search passed the queen without changing heading. The minimum center separation was 0.550 units.
+- The short wall test stopped at 0.800 units. With a 4-unit budget the worker followed a corner and reserved eligible soil after 1.800 units. Both tests checked actual path length and side consistency.
+- The asymmetric chamber test found the previously undeveloped north wall on the first attempt. With every relevant passage wall reserved, the worker made four searches without digging outside the permitted area.
+- Autonomous excavation, front clearance, excavation return, Phase 6 traffic and the 1/2/4/8-worker benchmark with stall diagnostics passed. The eight-worker benchmark logged one stall alert.
+- The standalone avoidance suite failed the high-speed pass around an oversized stationary collider. With a 20 ms timestep, the original and modified builds both stopped at (-0.10, -0.93). A temporary diagnostic copy continued past that assertion and passed the six other checks. The repository's avoidance test and general traffic mechanics are unchanged. Unity also logged a search-index startup exception in some batch projects.
+
+## Original 156-degree search observations (before refinement)
 
 Unity 6000.6.4f1 ran a 3 by 3 world-unit founding chamber with 0.5-unit cells, a side passage, a stationary queen, an offset entrance and 0.6 seconds of work per cell. The fixtures used accelerated simulation. Initial accessible area was 10.5 square units, directional availability 80.6% and satisfaction 62.5%.
 

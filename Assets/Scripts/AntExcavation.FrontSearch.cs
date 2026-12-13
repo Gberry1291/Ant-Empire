@@ -38,6 +38,7 @@ public sealed partial class AntExcavation
 
     private void ResetFrontSearch(string result)
     {
+        if (chamber) ClearChamberSteering();
         frontSearchActive = frontSearchTurned = hasFrontWaypoint = false;
         frontSearchSide = 0;
         frontWaypointLateral = frontLateralCommitted = frontLateralCompleted = frontTrafficOwned = false;
@@ -56,7 +57,7 @@ public sealed partial class AntExcavation
         {
             frontSearchActive = true;
             frontSearchOrigin = position;
-            initialSearchHeading = chamber ? outward : movement.ExcavationCurrentHeading.normalized;
+            initialSearchHeading = chamber ? explorationDirection : movement.ExcavationCurrentHeading.normalized;
             if (initialSearchHeading == Vector2.zero) initialSearchHeading = Vector2.down;
         }
 
@@ -99,6 +100,7 @@ public sealed partial class AntExcavation
         {
             Vector2 remaining = frontWaypoint - position;
             float step = Mathf.Min(remaining.magnitude, movement.ExcavationMovementSpeed * deltaTime);
+            if (BorderExploring) step = Mathf.Min(step, BorderRemaining);
             if (step > .001f && movement.ExcavationSearchStepClear(
                 position + remaining.normalized * step, out _, out _))
             {
@@ -119,6 +121,12 @@ public sealed partial class AntExcavation
 
         movement.StepExcavationSearchTraffic(intention, deltaTime, distance, distance > 0f && frontWaypointLateral);
         Vector2 displacement = movement.ExcavationPosition - position;
+        if (BorderExploring && !trafficOwnsMovement && !ChamberTrafficBusy)
+        {
+            float traveled = displacement.magnitude;
+            BorderDistance += traveled;
+            borderIdle = traveled > .001f ? 0f : borderIdle + deltaTime;
+        }
         if (frontLateralCommitted && frontWaypointLateral && distance > 0f &&
             !movement.ExcavationTrafficSteering)
         {
@@ -154,6 +162,8 @@ public sealed partial class AntExcavation
         if (!retreatRequested &&
             TrySelectLocalTarget(fullStep && !frontLateralCommitted && !followingSearcher && effort != null, out face))
             return true;
+
+        if (chamber && !retreatRequested && ChooseChamberStep(position, stride, fullStep)) return false;
 
         bool advance = canAdvance && (!frontLateralCommitted || frontLateralCompleted || clearCorridor);
         if (advance && !followingSearcher)

@@ -203,10 +203,12 @@ public static partial class QueenAntValidation
                 "Worker crossed an undersized passage or displaced the queen");
         }
         Debug.Log("QUEEN CHECK PASS: tunnel, irregular and open chambers, presence without demand, worker detour and nonpenetration");
+        CheckExploration(prefab);
         CheckUnavailableFront(prefab);
+        foreach (int seedBase in new[] { 901, 1351 })
         foreach (int count in new[] { 1, 2, 4 })
         {
-            var observation = ObserveChamber(prefab, count, 901 + count);
+            var observation = ObserveChamber(prefab, count, seedBase + count);
             while (observation.MoveNext()) yield return observation.Current;
         }
     }

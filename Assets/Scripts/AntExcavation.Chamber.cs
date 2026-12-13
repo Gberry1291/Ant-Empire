@@ -4,18 +4,20 @@ public sealed partial class AntExcavation
 {
     [SerializeField, Min(.05f), Tooltip("Extra space between the worker and queen footprints that counts as arrival.")]
     private float queenReferenceProximity = .45f;
-    [SerializeField, Min(.5f), Tooltip("Time to investigate one outward heading before regrouping near the queen.")]
+    [SerializeField, Min(.5f), Tooltip("Active search time before regrouping. Border exploration has a separate travel limit.")]
     private float chamberExplorationSeconds = 5f;
+    [SerializeField, Min(.1f), Tooltip("Maximum distance to follow a local wall during one chamber search, in world units.")]
+    private float maxBorderExplorationDistance = 3f;
     [SerializeField] private bool showChamberGizmos;
 
     private bool chamber, demandSatisfied, returningAfterDelivery;
     private QueenAnt queen;
-    private Vector2 outward;
+    private Vector2 explorationDirection;
     private float explorationRemaining;
 
     public bool QueenChamber => chamber;
     public QueenAnt AssociatedQueen => queen;
-    public Vector2 OutwardDirection => outward;
+    public Vector2 ExplorationDirection => explorationDirection;
     public float QueenDistance => queen && movement ? Vector2.Distance(movement.ExcavationPosition, QueenPosition) : 0f;
     private Vector2 QueenPosition => queen.transform.position;
     private float ContactDistance => queen.BodyRadius + movement.ExcavationNavigationRadius;
@@ -33,7 +35,8 @@ public sealed partial class AntExcavation
         hasTarget ? "Excavating" : demandSatisfied ? (queen ? "Demand satisfied" : "Queen unavailable") :
         workStage == ExcavationWorkStage.ReturningToDigSite ?
             (returningAfterDelivery ? "Returning to queen" : "Approaching queen") :
-        frontLateralCommitted ? "Seeking local soil" : "Exploring outward";
+        BorderExploring ? "Exploring wall" : queenDetourSide != 0 ? "Passing queen" :
+        frontLateralCommitted ? "Seeking local soil" : "Exploring";
 
     public string ChamberStatus => ChamberComplete ? "Waiting for manual reactivation" :
         demandSatisfied ? "Finishing last commitment" :
@@ -53,6 +56,7 @@ public sealed partial class AntExcavation
         if (!movement.TrySenseQueen(out var scent) || scent.ExcavationDemand <= 0f) return;
         chamber = true;
         queen = scent.Queen;
+        LastExplorationRestart = "None";
         StartQueenApproach();
     }
 
@@ -60,15 +64,15 @@ public sealed partial class AntExcavation
     {
         chamber = demandSatisfied = returningAfterDelivery = false;
         queen = null;
-        outward = Vector2.zero;
+        explorationDirection = Vector2.zero;
     }
 
     private void StartQueenApproach()
     {
         ResetFrontSearch("Approaching queen");
-        outward = Vector2.zero;
+        explorationDirection = Vector2.zero;
         returningAfterDelivery = false;
-        ChangeWorkStage(ExcavationWorkStage.ReturningToDigSite, "Approaching queen for an outward search");
+        ChangeWorkStage(ExcavationWorkStage.ReturningToDigSite, "Approaching queen for a fresh search");
     }
 
     private bool ChamberFinished(float deltaTime)
@@ -82,29 +86,42 @@ public sealed partial class AntExcavation
             ChangeWorkStage(ExcavationWorkStage.SeekingSoil, ChamberPhase);
         returningAfterDelivery = false;
         if (frontSearchActive) ResetFrontSearch(ChamberPhase);
-        outward = Vector2.zero;
+        explorationDirection = Vector2.zero;
         EndStallObservation();
         movement.StepExcavationSearchTraffic(movement.ExcavationCurrentHeading, deltaTime, 0f, false);
         return true;
     }
 
-    private void BeginOutwardSearch()
+    private void BeginChamberSearch()
     {
         if (returningAfterDelivery) SuccessfulDigSiteReturns++;
         returningAfterDelivery = false;
         ChangeWorkStage(ExcavationWorkStage.SeekingSoil, "Reached queen reference");
-        ResetFrontSearch("Exploring outward");
-        Vector2 away = (movement.ExcavationPosition - QueenPosition).normalized;
-        outward = Quaternion.Euler(0f, 0f, Random.Range(-78f, 78f)) * away;
+        ResetFrontSearch("Exploring");
+        float angle = Random.Range(0f, 360f) * Mathf.Deg2Rad;
+        explorationDirection = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle));
+        BorderDistance = 0f;
+        ExplorationAttempts++;
         explorationRemaining = Mathf.Max(.5f, chamberExplorationSeconds);
     }
 
     private bool RetryExploration(float deltaTime)
     {
-        if (movement.ExcavationTrafficSteering) return false;
-        explorationRemaining -= deltaTime;
-        if (explorationRemaining > 0f && QueenDistance <= queen.AssessmentRadius + movement.ExcavationRadius)
-            return false;
+        if (ChamberTrafficBusy) return false;
+        string reason;
+        if (BorderExploring)
+        {
+            if (BorderRemaining > .001f && borderIdle < 1.5f) return false;
+            reason = BorderRemaining <= .001f ? "Border distance reached" : "No border progress";
+        }
+        else
+        {
+            explorationRemaining -= deltaTime;
+            if (explorationRemaining > 0f) return false;
+            reason = "Heading search timed out";
+        }
+        LastExplorationRestart = reason;
+        ExplorationRestarts++;
         StartQueenApproach();
         EndStallObservation();
         return true;
@@ -120,6 +137,6 @@ public sealed partial class AntExcavation
         Gizmos.color = Color.yellow;
         Gizmos.DrawWireSphere(queen.transform.position, ReferenceRange);
         Gizmos.color = Color.cyan;
-        Gizmos.DrawRay(transform.position, outward);
+        Gizmos.DrawRay(transform.position, explorationDirection);
     }
 }

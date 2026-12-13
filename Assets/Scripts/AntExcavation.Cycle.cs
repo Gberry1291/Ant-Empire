@@ -29,7 +29,7 @@ public sealed partial class AntExcavation
     {
         if(carryingDirt) return;
         ResetFrontSearch("None");
-        if (chamber) outward = Vector2.zero;
+        if (chamber) explorationDirection = Vector2.zero;
         AdvanceExcavationEffort(cell, workingPosition);
         unableToParticipateSince = -1f;
         rememberedTerrain=owner;rememberedSoilCell=cell;
@@ -96,7 +96,7 @@ public sealed partial class AntExcavation
         {
             if (toQueen)
             {
-                BeginOutwardSearch();
+                BeginChamberSearch();
                 return true;
             }
             SuccessfulDigSiteReturns++;

@@ -133,7 +133,7 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 101, guid: 2dc5ea9f5b2644778cf679c0d2c75e99, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -0.66
+      value: 0.8
       objectReference: {fileID: 0}
     - target: {fileID: 101, guid: 2dc5ea9f5b2644778cf679c0d2c75e99, type: 3}
       propertyPath: m_LocalPosition.y
@@ -1218,6 +1218,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   entranceBlinkDuration: 0.3
+  queenReferenceProximity: 0.45
+  chamberExplorationSeconds: 5
+  maxBorderExplorationDistance: 3
+  showChamberGizmos: 0
   dirtDepositArrivalTolerance: 0.3
   digSiteArrivalTolerance: 0.35
   dirtNavigationStallTimeout: 2
@@ -1694,6 +1698,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   entranceBlinkDuration: 0.3
+  queenReferenceProximity: 0.45
+  chamberExplorationSeconds: 5
+  maxBorderExplorationDistance: 3
+  showChamberGizmos: 0
   dirtDepositArrivalTolerance: 0.3
   digSiteArrivalTolerance: 0.35
   dirtNavigationStallTimeout: 2
@@ -2448,6 +2456,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   entranceBlinkDuration: 0.3
+  queenReferenceProximity: 0.45
+  chamberExplorationSeconds: 5
+  maxBorderExplorationDistance: 3
+  showChamberGizmos: 0
   dirtDepositArrivalTolerance: 0.3
   digSiteArrivalTolerance: 0.35
   dirtNavigationStallTimeout: 2
@@ -2518,6 +2530,10 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   entranceBlinkDuration: 0.3
+  queenReferenceProximity: 0.45
+  chamberExplorationSeconds: 5
+  maxBorderExplorationDistance: 3
+  showChamberGizmos: 0
   dirtDepositArrivalTolerance: 0.3
   digSiteArrivalTolerance: 0.35
   dirtNavigationStallTimeout: 2

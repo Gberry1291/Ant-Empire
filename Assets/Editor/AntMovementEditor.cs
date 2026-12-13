@@ -25,7 +25,12 @@ public sealed class AntExcavationEditor : Editor
             EditorGUILayout.LabelField("Chamber phase", excavation.ChamberPhase);
             EditorGUILayout.LabelField("Distance from queen", excavation.QueenDistance.ToString("F2"));
             EditorGUILayout.LabelField("Within reference proximity", excavation.AtQueenReference.ToString());
-            EditorGUILayout.LabelField("Outward direction", excavation.OutwardDirection.ToString("F3"));
+            EditorGUILayout.LabelField("Exploration direction", excavation.ExplorationDirection.ToString("F3"));
+            EditorGUILayout.LabelField("Exploring border", excavation.BorderExploring.ToString());
+            EditorGUILayout.LabelField("Follow direction", excavation.BorderDirection);
+            EditorGUILayout.LabelField("Border distance traveled", excavation.BorderDistance.ToString("F2"));
+            EditorGUILayout.LabelField("Border distance remaining", excavation.BorderRemaining.ToString("F2"));
+            EditorGUILayout.LabelField("Last exploration restart", excavation.LastExplorationRestart);
             EditorGUILayout.LabelField("Chamber status", excavation.ChamberStatus);
         }
         else

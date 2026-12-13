@@ -85,6 +85,7 @@ public sealed partial class AntExcavation
         }
 
         EndLateralCommitment("immediately accessible excavation work found");
+        if (BorderExploring) BorderReservations++;
         ResetFrontSearch("Working space found");
         return true;
     }

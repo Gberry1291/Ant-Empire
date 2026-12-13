@@ -221,6 +221,12 @@ public partial class AntMovement
     }
     internal bool ExcavationWorkPositionReachable(Vector2 point) => CheckExcavationStance(point, true);
 
+    internal RaycastHit2D SenseExcavationObstacle(Vector2 direction, float range)
+    {
+        SenseObstacle(direction, range, out var hit);
+        return hit;
+    }
+
     internal bool ExcavationSearchStepClear(Vector2 point, out bool terrainBlocked, out bool antBlocked)
     {
         Vector2 delta = point - Position;
