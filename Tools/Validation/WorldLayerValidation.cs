@@ -84,11 +84,13 @@ public static class WorldLayerValidation
         Require(surfacePortal.TryGetDestination(out var destination,out var local)&&destination==basement&&local==Vector2.zero,"Portal connection unresolved");
         Require(basementPortal.TryGetDestination(out destination,out local)&&destination==surface&&!surfacePortal.AutomaticTransferEnabled,"Portal not bidirectional or automatically transfers");
         Require(basementPortal.GetComponent<SpriteRenderer>()!=null,"No visible underground placeholder");manager.SelectLevel(-1);Require(above.gameObject.scene==originalScene&&ReferenceEquals(above.LandmarkMemory,originalMemory),"View/portal data transfers or recreates ant");
-        Debug.Log("WORLD LAYER CHECK PASS: reciprocal inactive portals resolve local destination without transfer or persistent-memory replacement");
+        Debug.Log("WORLD LAYER CHECK PASS: reciprocal explicit portals resolve local destination without transfer or persistent-memory replacement");
 
         var dynamicA=Child(surface,"Motion",Vector2.one*10).AddComponent<Rigidbody2D>();dynamicA.gravityScale=0;dynamicA.linearVelocity=Vector2.right;
         var dynamicB=Child(basement,"Motion",Vector2.one*10).AddComponent<Rigidbody2D>();dynamicB.gravityScale=0;dynamicB.linearVelocity=Vector2.right;
         var loaded=Ant(surface,new Vector2(3,0));Set(loaded,"currentState",Enum.Parse(Get(loaded,"currentState").GetType(),"ReturningToNest"));Set(loaded,"carriedFoodAmount",1f);Set(loaded,"homeVector",Vector2.left*3);Set(loaded,"currentDirection",Vector2.left);Set(loaded,"generalDirection",Vector2.left);
+        above.GetComponent<Rigidbody2D>().position = new Vector2(-1.4f,0);
+        Physics2D.SyncTransforms();
         loaded.enabled=true;above.enabled=true;Vector2 start=Pos(above);var boundGrid=Get(above,"pheromoneGrid");surfaceGrid.foodTrailEvaporationRate=.1f;surfaceGrid.AddFoodTrailPheromone(new Vector2(-2,-2),.5f);float ageStart=surfaceGrid.GetFoodTrailStrength(new Vector2(-2,-2));
         float until=Time.time+.4f;while(Time.time<until)yield return null;
         Require(dynamicA.position.x>10.15f&&dynamicB.position.x>10.15f,"Hidden/default or local physics simulation paused");
@@ -108,12 +110,30 @@ public static class WorldLayerValidation
         var operation=EditorSceneManager.LoadSceneAsyncInPlayMode("Assets/Scenes/SampleScene.unity",new LoadSceneParameters(LoadSceneMode.Additive));while(!operation.isDone)yield return null;yield return null;
         WorldLayerManager actual=null;foreach(var candidate in UnityEngine.Object.FindObjectsByType<WorldLayerManager>())if(candidate.name=="World Layer Manager")actual=candidate;
         Require(actual!=null&&actual.SelectedLayer!=null&&actual.SelectedLayer.LevelId==0,"Authored scene not configured/defaulted to surface");
-        var authoredSurface=actual.SelectedLayer;Require(authoredSurface.GetComponentsInChildren<AntMovement>().Length==6,"Surface actors were lost during scene setup");
+        var authoredSurface=actual.SelectedLayer;Require(UnityEngine.Object.FindObjectsByType<AntMovement>().Length==4,"Saved workers missing");
         Require(authoredSurface.GetComponentInChildren<PheromoneGrid>().transform.position==new Vector3(-120,-120,0),"Original surface grid moved");
         Require(actual.SelectLevel(-1)&&actual.SelectedLayer.HasIndependentPhysics&&actual.SelectedLayer.GetComponentInChildren<WorldPortalEndpoint>()!=null,"Authored basement not isolated/connected");
-        var sourceAnt=authoredSurface.GetComponentInChildren<AntMovement>();Vector2 before=Pos(sourceAnt);until=Time.time+.3f;while(Time.time<until)yield return null;
+        until=Time.time+3f;
+        while(authoredSurface.GetComponentInChildren<AntMovement>()==null && Time.time<until)yield return null;
+        var sourceAnt=authoredSurface.GetComponentInChildren<AntMovement>();
+        Require(sourceAnt!=null && sourceAnt.Ascents>0,"No worker ascended from the saved basement");Vector2 before=Pos(sourceAnt);until=Time.time+.3f;while(Time.time<until)yield return null;
         Require(sourceAnt.isActiveAndEnabled&&Vector2.Distance(Pos(sourceAnt),before)>.01f,"Actual surface ants paused when basement displayed");actual.SelectLevel(0);
-        Debug.Log("WORLD LAYER CHECK PASS: saved SampleScene loads with both levels, all six surface ants and original grid; surface simulation continues under basement view");
+        Debug.Log("WORLD LAYER CHECK PASS: saved SampleScene loads with both levels, four underground workers and original grid; surface simulation continues under basement view");
+        var saved = UnityEngine.Object.FindObjectsByType<AntMovement>();
+        Time.captureDeltaTime=.02f;
+        Time.timeScale=5;
+        until=Time.time+45f;
+        while(Time.time<until) yield return null;
+        int delivered=0;
+        foreach(var worker in saved)
+        {
+            delivered+=worker.Deliveries;
+            Debug.Log("WORLD LAYER worker "+Pos(worker)+" "+worker.PortalStatus);
+        }
+        Require(delivered>=8,"Saved scene delivery loop stalled");
+        Debug.Log($"WORLD LAYER CHECK PASS: {delivered} saved-scene deliveries in 45 s");
+        Time.captureDeltaTime=0;
+        Time.timeScale=1;
         if(SessionState.GetBool("WorldLayerCapture",false))
         {
             SessionState.SetBool("WorldLayerCapture",false);actual.SelectLevel(-1);yield return null;

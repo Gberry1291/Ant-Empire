@@ -293,9 +293,14 @@ public partial class AntMovement
         return true;
     }
 
-    internal bool ExcavationNavigationSegmentClear(Vector2 from,Vector2 to)
+    internal bool ExcavationNavigationSegmentClear(Vector2 from,Vector2 to) =>
+        NavigationSegmentClear(from, to, AntFootprintRadius());
+
+    internal bool PortalSegmentClear(Vector2 from, Vector2 to) =>
+        NavigationSegmentClear(from, to, PortalRadius + ExcavationClearance);
+
+    private bool NavigationSegmentClear(Vector2 from, Vector2 to, float radius)
     {
-        float radius=AntFootprintRadius();
         for(int endpoint=0;endpoint<2;endpoint++)
         {
             Vector2 position=endpoint==0?from:to;

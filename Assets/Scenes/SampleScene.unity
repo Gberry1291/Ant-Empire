@@ -705,6 +705,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: db76d56a30895454e94c17296617167a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AntMovement
+  depositDistance: 0.32
+  logPortalStalls: 0
   activeSensorySniffRadius: 4
   activeSniffInterval: 3
   activeSniffThreshold: 0.02
@@ -1127,7 +1129,7 @@ Transform:
   m_GameObject: {fileID: 1439837844}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 36.6, y: -1.1, z: 0}
+  m_LocalPosition: {x: 7.69, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1162,6 +1164,7 @@ MonoBehaviour:
   foodType: 0
   nutritionalCategory: 0
   initialAmount: 100
+  infiniteSupply: 1
   remainingAmount: 100
   collectionAmountPerAnt: 1
   collectionTime: 1
@@ -1199,7 +1202,7 @@ Transform:
   m_GameObject: {fileID: 1580610306}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0, z: -0, w: 1}
-  m_LocalPosition: {x: 1, y: -0.95, z: 0}
+  m_LocalPosition: {x: 1.04, y: -0.95, z: 0}
   m_LocalScale: {x: 0.2, y: 0.2, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -1329,6 +1332,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: db76d56a30895454e94c17296617167a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AntMovement
+  depositDistance: 0.32
+  logPortalStalls: 0
   activeSensorySniffRadius: 4
   activeSniffInterval: 3
   activeSniffThreshold: 0.02
@@ -1809,6 +1814,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: db76d56a30895454e94c17296617167a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AntMovement
+  depositDistance: 0.32
+  logPortalStalls: 0
   activeSensorySniffRadius: 4
   activeSniffInterval: 3
   activeSniffThreshold: 0.02
@@ -2259,7 +2266,7 @@ GameObject:
   - component: {fileID: 1900000031}
   - component: {fileID: 1900000032}
   m_Layer: 0
-  m_Name: Basement Nest Entrance (Inactive)
+  m_Name: Basement Nest Entrance
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -2292,6 +2299,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c41076cbce8899a64cefde3cdd74eec0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorldPortalEndpoint
+  radius: 0.7
+  interactionWidth: 0.13
+  transitSeconds: 0.3
+  showPortalGizmos: 0
   portalId: nest-entrance
   connectedEndpoint: {fileID: 1900000040}
   entrancePlaceholder: 1
@@ -2307,6 +2318,10 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: c41076cbce8899a64cefde3cdd74eec0, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::WorldPortalEndpoint
+  radius: 0.7
+  interactionWidth: 0.13
+  transitSeconds: 0.3
+  showPortalGizmos: 0
   portalId: nest-entrance
   connectedEndpoint: {fileID: 1900000032}
   entrancePlaceholder: 0
@@ -2641,6 +2656,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: db76d56a30895454e94c17296617167a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::AntMovement
+  depositDistance: 0.32
+  logPortalStalls: 0
   activeSensorySniffRadius: 4
   activeSniffInterval: 3
   activeSniffThreshold: 0.02

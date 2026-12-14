@@ -28,7 +28,7 @@ public static class WorldLayerSetup
         var basement = Create("Basement 1 World").AddComponent<WorldLayer>();basement.transform.position = Vector3.forward * 2048f;
         basement.Configure(-1, "Basement 1", new Color(.12f, .075f, .035f), true);
         var gridObject = Create("Basement Pheromone Grid");gridObject.transform.SetParent(basement.transform, false);gridObject.transform.localPosition = new Vector3(-60,-60,0);gridObject.AddComponent<PheromoneGrid>();
-        var entranceObject = Create("Basement Nest Entrance (Inactive)");entranceObject.transform.SetParent(basement.transform, false);var underground = entranceObject.AddComponent<WorldPortalEndpoint>();
+        var entranceObject = Create("Basement Nest Entrance");entranceObject.transform.SetParent(basement.transform, false);var underground = entranceObject.AddComponent<WorldPortalEndpoint>();
         var nest = surface.GetComponentInChildren<NestStorage>();
         WorldPortalEndpoint entrance = nest != null ? Undo.AddComponent<WorldPortalEndpoint>(nest.gameObject) : null;
         entrance?.Configure("nest-entrance", underground, false); underground.Configure("nest-entrance", entrance, true);

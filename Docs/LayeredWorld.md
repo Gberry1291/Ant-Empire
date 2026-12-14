@@ -4,7 +4,7 @@
 
 Open Assets/Scenes/SampleScene.unity and enter Play Mode. Surface is selected initially. The full-width top navbar shows Ant Empire and Surface / Basement 1 buttons; the selected button is amber. Basement 1 has a dark soil background and an amber entrance marker. Return to Surface to restore its camera pan/zoom and original environment.
 
-The existing six ants, food, nest, obstacles, surface pheromone grid, object coordinates, physics layers and tuning values were preserved. They are grouped under Surface World. Main Camera and Global Light 2D remain global scene roots. The new Basement 1 World has its own empty pheromone grid and inactive entrance placeholder. No basement ants, tunnels, terrain, chambers, nurseries, storage or excavation were added.
+Four workers start under Basement 1 World. The connected entrance, terrain, queen and pheromone grid are already configured. Surface World has the original nest and a renewable sugar source near the entrance. See [Physical portals](PhysicalPortals.md) for setup and validation.
 
 No additional Editor configuration is required for SampleScene. UI is generated at runtime from World Layer Manager's registered layer list. It uses the already installed uGUI and Input System packages; the project's Input System-only setting is unchanged. A compatible EventSystem is created if none exists. Existing compatible EventSystems are reused.
 
@@ -29,7 +29,7 @@ Background is configurable per WorldLayer. Camera view center and orthographic s
 | WorldContext.cs | Observer-based query/source context and scoped component lookup |
 | WorldLayerManager.cs | Registered level validation, default selection, view position/zoom and selection events |
 | WorldLayerSelectorUI.cs | Generated uGUI buttons, selected-state styling and Input System-compatible events |
-| WorldPortalEndpoint.cs | Reciprocal connection metadata and an optional rendered entrance placeholder; no transfer behavior |
+| WorldPortalEndpoint.cs and WorldPortalEndpoint.Transit.cs | Physical perimeter, reciprocal connections, reservations and scene transfer |
 | Assets/Editor/WorldLayerSetup.cs | Optional setup menu for another scene |
 
 AntMovement.cs, AntMovement.Sensing.cs and ShortRangeVision.cs were changed only to scope existing queries/bindings to their owning world. AntMovement.cs and AntMovement.Traffic.cs debug drawings also use the proper display depth. Navigation decisions, movement states, scent attenuation, food handling, traffic rules, path integration and pheromone decay/deposition formulas are unchanged by this foundation.
@@ -52,11 +52,11 @@ World roots should not be nested inside one another. The manager validates uniqu
 
 ## Portals and persistent information
 
-The surface nest and basement entrance have WorldPortalEndpoint components with the same descriptive portal ID and reciprocal references. TryGetDestination reports the connected world and local entrance position. AutomaticTransferEnabled is always false. There are no trigger handlers, teleport calls or task-state changes in the portal component. Existing surface nest arrival, sugar delivery and departure therefore remain unchanged.
+Both endpoints resolve the opposite world through reciprocal references. AutomaticTransferEnabled remains false. A worker requests a trip explicitly when its task needs another world.
 
-Actual ant transfer is intentionally deferred. A later system can move the existing GameObject/body between contexts instead of destroying/recreating it, retaining AntLandmarkMemory, inventory and other persistent data. It must explicitly rebind world-local grid/nest references and define how PI and landmark coordinate frames behave across a portal. Connection data alone does not pretend that this future rebasing policy is already implemented. No underground food storage or NestStorage gameplay component is installed by this foundation.
+The same worker crosses physics scenes and rebinds local references. See [Physical portals](PhysicalPortals.md) for the transfer and navigation policy.
 
-## Validation and results
+## Historical foundation validation
 
 All 92 native Unity Play Mode test groups passed: six world-foundation groups and 86 existing navigation/sensing/traffic/trail regressions. World tests exercise:
 
@@ -80,6 +80,6 @@ The runner uses the project's cached uGUI/Input System packages when available, 
 
 ## Remaining limits
 
-This is a view/isolation/connection foundation, not underground gameplay. There is no automatic or manual ant-transfer operation, excavation, chamber placement, brood simulation, portal interaction UI, streaming or save/load migration. Arbitrary camera rotations, very crowded layer-selector layouts, specialized layer lighting, scene reload disabled, player-platform builds and colony-scale multi-layer performance were not tested. Private layers share the existing fixed clock; independent per-layer clocks are not implemented. New code must honor ownership when adding queries or spawners.
+Layer switching alone never transfers an actor. The current connection supports direct trips between level 0 and level -1. Player builds, disabled scene reload and very large colonies still need testing.
 
-Recommended manual checks: start SampleScene, confirm the amber Surface button, switch to Basement 1 and inspect the soil background/entrance, wait while viewing it, then return to Surface and verify the same ants and accumulated trails continue. Repeat switches during collection, nest arrival and a stick detour. Add a third empty layer to the manager and verify its generated button. Keep portals inactive until the later transfer phase.
+Recommended manual checks: start SampleScene, confirm the amber Surface button, switch to Basement 1 and inspect the soil background/entrance, wait while viewing it, then return to Surface and verify the same ants and accumulated trails continue. Repeat switches during collection, nest arrival and a stick detour. Add a third empty layer to the manager and verify its generated button. Use the portal validation suite for physical transfer checks.

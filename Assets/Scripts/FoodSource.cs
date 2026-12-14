@@ -20,6 +20,7 @@ public class FoodSource : MonoBehaviour
     [SerializeField] private FoodType foodType = FoodType.Sugar;
     [SerializeField] private NutritionalCategory nutritionalCategory = NutritionalCategory.Carbohydrate;
     [SerializeField, Min(0f)] private float initialAmount = 100f;
+    [SerializeField] private bool infiniteSupply;
     [Tooltip("Runtime quantity. Initialized from Initial Amount in Awake.")]
     [SerializeField, Min(0f)] private float remainingAmount;
 
@@ -40,7 +41,7 @@ public class FoodSource : MonoBehaviour
     public bool IsCollectible => isCollectible;
     public bool CanBeDivided => canBeDivided;
     public bool CanCarryEntireSource => canCarryEntireSource;
-    public bool IsDepleted => remainingAmount <= 0f;
+    public bool IsDepleted => !infiniteSupply && remainingAmount <= 0f;
     public bool IsAvailable => isActiveAndEnabled && isCollectible && !IsDepleted;
 
     private void Awake()
@@ -58,11 +59,12 @@ public class FoodSource : MonoBehaviour
         if (!IsAvailable || collectionAmountPerAnt <= 0f)
             return 0f;
 
+        if (infiniteSupply && canBeDivided) return collectionAmountPerAnt;
         if (!canBeDivided && (!canCarryEntireSource || remainingAmount > collectionAmountPerAnt))
             return 0f;
 
         float collected = Mathf.Min(collectionAmountPerAnt, remainingAmount);
-        remainingAmount = Mathf.Max(0f, remainingAmount - collected);
+        if (!infiniteSupply) remainingAmount = Mathf.Max(0f, remainingAmount - collected);
         return collected;
     }
 }

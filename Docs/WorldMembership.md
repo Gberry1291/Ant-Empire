@@ -22,7 +22,7 @@ New or duplicated ants inherit/receive WorldLayerMember. Reparent them under the
 
 Moving an entire nested group rather than the ant root may not send OnTransformParentChanged to each descendant. A future transfer/spawn operation can call each member's public RefreshMembership after moving such a hierarchy. Child SpriteRenderers retain their local offsets; they need no manual layer-specific settings.
 
-This fixes render membership, not complete gameplay transfer. Portals remain inactive. A later live transfer service must still handle cached world-local grid/nest references and PI/landmark coordinate policy explicitly; RefreshMembership intentionally does not reset or reinitialize ant navigation to invent that policy.
+RefreshMembership handles the render plane and owning layer. [Physical portals](PhysicalPortals.md) also move the root between physics scenes and rebind navigation, grid and nest references.
 
 ## Tests
 

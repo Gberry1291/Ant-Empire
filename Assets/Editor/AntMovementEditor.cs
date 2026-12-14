@@ -1,6 +1,24 @@
 using UnityEditor;
 using UnityEngine;
 
+[CustomEditor(typeof(WorldPortalEndpoint))]
+public sealed class PortalEditor : Editor
+{
+    public override bool RequiresConstantRepaint() => Application.isPlaying;
+    public override void OnInspectorGUI()
+    {
+        DrawDefaultInspector();
+        var p = (WorldPortalEndpoint)target;
+        var other = p.ConnectedEndpoint;
+        if (other == null || p.Layer == null || other.Layer == null) return;
+        EditorGUILayout.HelpBox(
+            $"{p.Layer.DisplayName} {p.Center} to {other.Layer.DisplayName} {other.Center}\n" +
+            $"Departing {p.Departures}    Reserved here {p.Reservations}\n" +
+            $"Completed outbound {p.Completed}    Inbound {other.Completed}\n" +
+            $"Blocked outbound attempts {p.Blocked}", MessageType.Info);
+    }
+}
+
 [CustomEditor(typeof(AntExcavation)), CanEditMultipleObjects]
 public sealed class AntExcavationEditor : Editor
 {
@@ -73,6 +91,7 @@ public sealed class AntMovementEditor : Editor
 
     public override void OnInspectorGUI()
     {
+        if (Application.isPlaying) EditorGUILayout.HelpBox(Ant.PortalStatus, MessageType.Info);
         showSettings = EditorGUILayout.Foldout(showSettings, "Ant simulation settings", true);
         if (showSettings) DrawDefaultInspector();
         EditorGUILayout.Space();

@@ -12,6 +12,7 @@ param(
     [switch]$ShortRangeVision,
     [switch]$ObstacleSensory,
     [switch]$NestApproach,
+    [switch]$Portals,
     [switch]$WorldLayers,
     [switch]$RenderWorldLayers,
     [switch]$UndergroundTerrain,
@@ -42,6 +43,11 @@ foreach ($packageName in @('com.unity.ugui','com.unity.inputsystem')) {
 }
 @{dependencies=$validationDependencies} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$validationPath\Packages\manifest.json"
 $validationMethod = 'BorderValidation.Run'
+if ($Portals) {
+    Copy-Item -LiteralPath "$PSScriptRoot\PortalValidation.cs" -Destination "$validationPath\Assets\Editor"
+    $validationMethod = 'PortalValidation.Run'
+    $logPath = Join-Path $repositoryPath 'Temp\PortalValidation.log'
+}
 if ($TargetArrivalExperiment) {
     Copy-Item -LiteralPath "$PSScriptRoot\TargetArrivalValidation.cs" -Destination "$validationPath\Assets\Editor\TargetArrivalValidation.cs"
     $validationMethod = 'TargetArrivalValidation.Run'
@@ -138,7 +144,7 @@ if ($ExcavationReturn) {
     $validationMethod = 'ExcavationReturnValidation.Run'
     $logPath = Join-Path $repositoryPath 'Temp\ExcavationReturnValidation.log'
 }
-if ($QueenAnt -or $AutonomousExcavation -or $ExcavationTrafficBenchmark -or $ExcavationTrafficBenchmarkWithStalls) {
+if ($WorldLayers -or $RenderWorldLayers -or $QueenAnt -or $AutonomousExcavation -or $ExcavationTrafficBenchmark -or $ExcavationTrafficBenchmarkWithStalls) {
     New-Item -ItemType Directory -Path "$validationPath\Assets\Prefabs", "$validationPath\Assets\Art" -Force | Out-Null
     Copy-Item -LiteralPath "$repositoryPath\Assets\Prefabs\QueenAnt.prefab", "$repositoryPath\Assets\Prefabs\QueenAnt.prefab.meta" -Destination "$validationPath\Assets\Prefabs"
     Copy-Item -LiteralPath "$repositoryPath\Assets\Art\QueenAnt.png", "$repositoryPath\Assets\Art\QueenAnt.png.meta" -Destination "$validationPath\Assets\Art"
@@ -154,5 +160,5 @@ if ($ValidationWorkspace -ne 'BorderValidation') {
 $validationArguments = @('-batchmode', '-projectPath', ('"' + $validationPath + '"'), '-executeMethod', $validationMethod, '-logFile', ('"' + $logPath + '"'))
 $validationArguments += if ($RenderWorldLayers -or $RenderUndergroundTerrain) { '-force-d3d11' } else { '-nographics' }
 $validationProcess = Start-Process -FilePath $UnityEditorPath -ArgumentList $validationArguments -WindowStyle Hidden -Wait -PassThru
-Select-String -LiteralPath $logPath -Pattern 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'QUEEN CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
+Select-String -LiteralPath $logPath -Pattern 'PORTAL CHECK', 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'QUEEN CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
 if ($validationProcess.ExitCode -ne 0) { throw "Unity validation failed; inspect $logPath" }

@@ -45,6 +45,19 @@ public sealed partial class AntExcavation
         usingPersonalRoute=waypointLocallyClear=routeObjectiveWaiting=false;
         returnFallbackReason="No retained waypoint available";
         float reached=Mathf.Max(.04f,Mathf.Min(.08f,movement.ExcavationNavigationRadius*.5f));
+        // Do not cut across a tight bend on the approach to a physical entrance.
+        if (returnRouteCursor > 0 && terrain != null && terrain.Entrance != null &&
+            terrain.Entrance.TryGetComponent<WorldPortalEndpoint>(out var rim) &&
+            Vector2.Distance(position, rim.Center) <= rim.Reach(movement) + .85f)
+        {
+            // A recorded sample on a grazing corner can be closer to the wall
+            // than the steering margin. Bypass it only across a clear sweep.
+            while (returnRouteCursor > 0 && carriedRouteLinks[returnRouteCursor] &&
+                Vector2.Distance(position, PersonalRoutePoint(returnRouteCursor - 1)) <= excavationRouteSensingRadius &&
+                movement.PortalSegmentClear(position, PersonalRoutePoint(returnRouteCursor - 1)))
+                AdvanceReturnWaypoint("Clear local entrance shortcut");
+            reached = .005f;
+        }
         while(returnRouteCursor>=0&&Vector2.Distance(position,PersonalRoutePoint(returnRouteCursor))<=reached)
             AdvanceReturnWaypoint("physically reached waypoint");
         // Keep useful entrance-side bends, but never follow the route back to the dig site.

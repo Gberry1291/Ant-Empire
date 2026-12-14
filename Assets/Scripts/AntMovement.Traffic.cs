@@ -103,6 +103,11 @@ public partial class AntMovement
 
     void ValidateTrafficTask()
     {
+        if ((trafficPeer != null && !WorldContext.Same(this, trafficPeer)) ||
+            (previousFollowingPeer != null && !WorldContext.Same(this, previousFollowingPeer)) ||
+            (retreatRoot != null && !WorldContext.Same(this, retreatRoot)) ||
+            (retreatRequester != null && !WorldContext.Same(this, retreatRequester)))
+            ClearTrafficManeuver("Peer changed world");
         if (trafficTask != currentState || trafficVisualTask != visualTargetKind ||
             currentState == AntState.Collecting || currentState == AntState.Resting || currentState == AntState.AtNest)
         {
@@ -136,7 +141,7 @@ public partial class AntMovement
     {
         get
         {
-            if (speed <= 0f) return true;
+            if (InTransit || speed <= 0f) return true;
             if (excavationController != null && excavationController.ControlsMovement)
                 return excavationController.IsDigging || excavationController.EntranceBlinkActive;
             return !investigationActive && !visualNavigationActive &&
@@ -203,6 +208,8 @@ public partial class AntMovement
 
         bool emptyFrontSearch = !IsLoaded && excavationController != null &&
             excavationController.SearchingExcavationFront;
+        bool nearPortal = portalSteering || (portal != null &&
+            Vector2.Distance(Position, portal.Center) <= portal.Reach(this) + antDetectionRadius);
         int encounter = -1;
         float closest = float.PositiveInfinity, followScale = 1f, followLimit = step;
         Vector2 escape = Vector2.zero;
@@ -245,6 +252,9 @@ public partial class AntMovement
                     LogTraffic("Following released for a clear excavation sidestep");
                 continue;
             }
+            // Two radial approaches can be side by side. Use the actual
+            // contact distance so neither mistakes the other for a leader.
+            if (nearPortal && sameDirection && across >= combined) continue;
             if (sameDirection)
             {
                 float gap = Mathf.Max(0f, ahead - combined);
@@ -254,7 +264,7 @@ public partial class AntMovement
                 float buffer = Mathf.Min(spacing * .25f, combined * .25f);
                 // A stalled follower may close the comfort gap. The physical
                 // sweep still protects separation, including at crossing angles.
-                if (peer == previousFollowingPeer && followingStall >= trafficYieldDuration && IsLoaded && !peer.IsLoaded)
+                if (portalSteering || peer == previousFollowingPeer && followingStall >= trafficYieldDuration && (nearPortal || IsLoaded && !peer.IsLoaded))
                 {
                     float contact = ahead - Mathf.Sqrt(Mathf.Max(0f, combined * combined - across * across));
                     gap = Mathf.Max(0f, contact);

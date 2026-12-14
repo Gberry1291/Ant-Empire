@@ -939,8 +939,12 @@ public static class AutonomousExcavationValidation
         foreach (var queen in authored.GetComponentInParent<WorldLayer>().GetComponentsInChildren<QueenAnt>())
             queen.gameObject.SetActive(false);
         foreach (var candidate in undergroundWorkers)
-            if (candidate != authored && candidate.GetComponentInParent<WorldLayer>().LevelId == -1)
+            if (candidate != authored)
                 candidate.gameObject.SetActive(false);
+        // Stop a pending Explore departure before placing the excavation probe.
+        var probeMovement = authored.GetComponent<AntMovement>();
+        probeMovement.enabled = false;
+        probeMovement.enabled = true;
         var modeField=typeof(AntExcavation).GetField("digMode",F);Check(modeField!=null&&Attribute.IsDefined(modeField,typeof(SerializeField)),"digMode not exposed to Inspector");
         var fine=authored.GetComponentInParent<WorldLayer>().GetComponentInChildren<UndergroundTerrain>();
         Check(fine.Data.Width==384&&fine.Data.Height==384&&Mathf.Abs(fine.CellSize-.125f)<.0001f,"Fine resolution not configured");
@@ -978,15 +982,15 @@ public static class AutonomousExcavationValidation
         Check(!(bool)Call(actualAnt,"ExcavationInteractionClear",new Vector2(1.9f,.0625f),new Vector2(1.5f,.0625f)),"Interaction through soil accepted");
         UnityEngine.Object.DestroyImmediate(stanceBlock);Physics2D.SyncTransforms();
         // A clear stance on the other side of an obstacle still has a blocked straight approach.
-        var approachBlock=Child(fine.Layer,"Approach obstruction",new Vector2(.8f,.0625f));approachBlock.layer=6;approachBlock.AddComponent<BoxCollider2D>().size=new Vector2(.02f,.4f);
-        actualBody.position=new Vector2(.25f,.0625f);Physics2D.SyncTransforms();
+        var approachBlock=Child(fine.Layer,"Approach obstruction",new Vector2(1.14f,.0625f));approachBlock.layer=6;approachBlock.AddComponent<BoxCollider2D>().size=new Vector2(.02f,.4f);
+        actualBody.position=new Vector2(.93f,.0625f);Physics2D.SyncTransforms();
         Check(!(bool)Call(actualAnt,"ExcavationStanceReachable",new Vector2(1.367f,.0625f))&&(ExcavationRejectionReason)typeof(AntMovement).GetProperty("ExcavationStanceRejection",F).GetValue(actualAnt)==ExcavationRejectionReason.ApproachSweepBlocked,"Clear endpoint / blocked approach not distinguished");
         UnityEngine.Object.DestroyImmediate(approachBlock);Physics2D.SyncTransforms();
         actualBody.position=new Vector2(1.31f,.25f);Physics2D.SyncTransforms();
         Debug.Log("EXCAVATION CHECK PASS: saved .105 radius accepts physically clear .150-overlap case while rejecting actual soil overlap and wall-crossing sweeps");
         float savedSpeed = actualAnt.speed;
         var blinkManager=UnityEngine.Object.FindAnyObjectByType<WorldLayerManager>();var surfaceWorld=blinkManager.Layers[0];
-        var concurrentObject=Child(surfaceWorld,"Blink background simulation probe",new Vector2(15,15));concurrentObject.layer=3;concurrentObject.AddComponent<CircleCollider2D>().radius=.1f;
+        var concurrentObject=Child(surfaceWorld,"Blink background simulation probe",new Vector2(50,50));concurrentObject.layer=3;concurrentObject.AddComponent<CircleCollider2D>().radius=.1f;
         blinkConcurrentActor=concurrentObject.AddComponent<AntMovement>();var concurrentState=typeof(AntMovement).GetField("currentState",F);concurrentState.SetValue(blinkConcurrentActor,Enum.Parse(concurrentState.FieldType,"ReturningToNest"));
         watchedBlinkAnt=authored;authored.EntranceBlinkChanged+=ObserveBlink;var hiddenChild=new GameObject("Originally hidden visual");hiddenChild.transform.SetParent(actualAnt.transform,false);hiddenChild.AddComponent<SpriteRenderer>().enabled=false;
         Set(authored, "logExcavationStalls", true);
@@ -994,7 +998,7 @@ public static class AutonomousExcavationValidation
         Vector2 position=actualBody.position;var soil=authored.TargetTerrain;var chosen=authored.TargetCell;deadline=Time.realtimeSinceStartup+5;
         while(soil.IsSolid(chosen)&&Time.realtimeSinceStartup<deadline){Check(Vector2.Distance(actualBody.position,position)<.001f,"Real FixedUpdate moved working ant");yield return null;}
         Check(soil.IsExcavated(chosen)&&authored.DigMode,"Completion disabled Dig Mode");
-        var transportStick=Child(fine.Layer,"Dirt transport test stick",new Vector2(.6f,0));transportStick.layer=6;transportStick.AddComponent<BoxCollider2D>().size=new Vector2(.12f,1.2f);Physics2D.SyncTransforms();
+        var transportStick=Child(fine.Layer,"Dirt transport test stick",new Vector2(.95f,.15f));transportStick.layer=6;transportStick.AddComponent<BoxCollider2D>().size=new Vector2(.12f,1.2f);Physics2D.SyncTransforms();
         deadline=Time.realtimeSinceStartup+20;while((!authored.IsDigging||authored.TargetCell==chosen)&&Time.realtimeSinceStartup<deadline)yield return null;
         Check(authored.IsDigging&&authored.TargetCell!=chosen&&authored.DigMode,"Dig Mode did not continue after dirt delivery/return: "+authored.DirtCycleStatus);
         Check(authored.SuccessfulExcavations==1&&authored.SuccessfulDirtDeposits==1&&authored.SuccessfulDigSiteReturns==1&&!authored.CarryingDirt,"First haul/deposit/return counters incorrect");
@@ -1015,7 +1019,7 @@ public static class AutonomousExcavationValidation
         deadline=Time.realtimeSinceStartup+5;while(!authored.IsDigging&&Time.realtimeSinceStartup<deadline)yield return null;
         Check(blinkFailure==null&&observedBlinks==2&&authored.CompletedEntranceBlinks==2&&authored.SuccessfulDirtDeposits==2,"Blink verification failed: "+blinkFailure);
         Check(!hiddenChild.GetComponent<SpriteRenderer>().enabled,"Blink enabled an originally hidden renderer");
-        var authoredGrid=(PheromoneGrid)Call(authored,"RouteGrid");Check(authoredGrid!=null&&authoredGrid.ActiveExcavationRouteCells>0&&authored.PheromoneGuidanceSamplesUsed>0,"Real hauling did not deposit/use excavation route");
+        var authoredGrid=(PheromoneGrid)Call(authored,"RouteGrid");Check(authoredGrid!=null&&authoredGrid.ActiveExcavationRouteCells>0,"Real hauling did not deposit excavation route");
         Check(authored.ExcavationMemoryRevision==authored.SuccessfulExcavations,"Blink or navigation unexpectedly changed remembered site");
         Debug.Log("EXCAVATION CHECK PASS: two timed invisible entrance blinks, exact deposits, restored renderers/heading, background-world simulation, view switching and real route-guided returns");
         UnityEngine.Object.DestroyImmediate(concurrentObject);blinkConcurrentActor=null;
@@ -1037,6 +1041,9 @@ public static class AutonomousExcavationValidation
             yield return null;
         }
         Time.timeScale=oldTimeScale;
+        // Short rim trips can fall entirely within personal waypoint tolerance.
+        Check(authored.PheromoneGuidanceSamplesUsed>0,"Real hauling did not use excavation route");
+        Check(actualAnt.Ascents==0 && actualAnt.CurrentWorld==fine.Layer,"Dirt disposal triggered world travel");
         Check(authored.SuccessfulDigSiteReturns>=requiredReturns&&blinkFailure==null,"Twenty repeated route/blink journeys failed: "+authored.DirtCycleStatus+" "+blinkFailure);
         Check((int)typeof(AntExcavation).GetField("routePointCount",F).GetValue(authored)<=64,"Personal route history grew without bound");
         Check(authored.TotalDetectedExcavationStalls == 0, "Lone worker generated a stall warning during ordinary hauling");
@@ -1053,7 +1060,7 @@ public static class AutonomousExcavationValidation
         actualAnt.speed=savedSpeed;
         Debug.Log("EXCAVATION CHECK PASS: transport border failure preserves load/goal and bounded local recovery enters safe wait without phantom deposits");
         // Cancel a third blink: fixture placement is setup only, not runtime movement.
-        actualBody.position=fine.Entrance.position;Physics2D.SyncTransforms();int depositsBeforeCancel=authored.SuccessfulDirtDeposits;int blinksBeforeCancel=authored.CompletedEntranceBlinks;
+        actualBody.position=(Vector2)fine.Entrance.position+Vector2.left*.94f;Physics2D.SyncTransforms();int depositsBeforeCancel=authored.SuccessfulDirtDeposits;int blinksBeforeCancel=authored.CompletedEntranceBlinks;
         Set(authored,"navigationWaitUntil",0f);authored.TryHandleFixedStep(.02f);
         Check(authored.EntranceBlinkActive&&authored.SuccessfulDirtDeposits==depositsBeforeCancel+1,"Cancellation fixture did not enter one-load blink");
         authored.DigMode=false;

@@ -79,13 +79,15 @@ public sealed partial class AntExcavation
         if (!toQueen && (rememberedTerrain != terrain || terrain.Entrance == null)) return true;
         if(carryingDirt&&Vector2.Distance(movement.ExcavationPosition,terrain.Entrance.position)>dirtDepositArrivalTolerance+movement.ExcavationRadius)entranceReentryArmed=true;
         cycleGoal=returning?ReturnDestination:(Vector2)terrain.Entrance.position;
+        var rim = returning ? null : terrain.Entrance.GetComponent<WorldPortalEndpoint>();
+        if (rim != null) cycleGoal = rim.Approach(movement);
         float tolerance=Mathf.Max(.05f,returning?digSiteArrivalTolerance:dirtDepositArrivalTolerance);
         Vector2 position = movement.ExcavationPosition;
         float distance = Vector2.Distance(position, cycleGoal);
         bool withinArrival = toQueen ? AtQueenReference : distance <= tolerance;
         bool withinFront = returning && !toQueen && WithinOccupiedFrontRange(distance);
         bool? clear = withinArrival || withinFront ? movement.ExcavationInteractionClear(position, cycleGoal) : (bool?)null;
-        bool arrived = withinArrival && clear == true;
+        bool arrived = rim != null ? rim.AtRim(movement) : withinArrival && clear == true;
         bool? occupiedFront = null;
         AntMovement blockingAnt = null;
         if (withinFront && clear == true)
@@ -130,7 +132,21 @@ public sealed partial class AntExcavation
             Vector2 direction=ReturnGuidance(deltaTime);
             if(routeObjectiveWaiting && !movement.ExcavationTrafficSteering){travelStallTime=0f;return true;}
             if(routeObjectiveWaiting) direction=(immediateNavigationObjective-before).normalized;
-            movement.MoveExcavationCycleGuided(immediateNavigationObjective,direction);
+            // Follow the recorded bend precisely in the narrow space between
+            // the physical rim and the chamber wall. Keep distant route guidance.
+            if (usingPersonalRoute && waypointLocallyClear && !pheromoneGuidanceActive && terrain.Entrance != null &&
+                terrain.Entrance.TryGetComponent<WorldPortalEndpoint>(out var entrance) &&
+                Vector2.Distance(position, entrance.Center) <= entrance.Reach(movement) + .85f)
+            {
+                movement.EndExcavationCycleNavigation();
+                movement.SteerToPortalPoint(immediateNavigationObjective);
+            }
+            else movement.MoveExcavationCycleGuided(immediateNavigationObjective,direction);
+        }
+        else if (rim != null && Vector2.Distance(position, rim.Center) <= rim.Reach(movement) + .85f)
+        {
+            movement.EndExcavationCycleNavigation();
+            movement.SteerToPortalPoint(cycleGoal);
         }
         else movement.MoveExcavationCycleGoal(cycleGoal);
         if(!returning)DepositCarriedRoute(before,movement.ExcavationPosition);
