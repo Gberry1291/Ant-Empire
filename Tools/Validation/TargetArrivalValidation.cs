@@ -43,6 +43,7 @@ public static class TargetArrivalValidation
             Call(ant,"CheckForFoodScent");
             Require((bool)Get(ant,"isFollowingBorder") && Get(ant,"currentState").ToString()=="FollowingScent","Food scent ended border mode");
             // Move into actual collider overlap and dispatch real Physics2D callbacks.
+            ant.enabled=true;
             var simulationMode=Physics2D.simulationMode;Physics2D.simulationMode=SimulationMode2D.Script;
             body.position=new Vector2(1,0);Physics2D.SyncTransforms();Physics2D.Simulate(Time.fixedDeltaTime);
             Physics2D.simulationMode=simulationMode;
@@ -52,6 +53,12 @@ public static class TargetArrivalValidation
             Vector2 contactPosition=body.position;
             Call(ant,"FixedUpdate");
             Require(body.position==contactPosition && ant.CarriedFoodAmount==1f && food.RemainingAmount==99f,"Collection failed or moved on collection tick");
+            Require(Get(ant,"currentState").ToString()=="OrientingForReturn","Missing return orientation");
+            for(int i=0;i<500 && Get(ant,"currentState").ToString()=="OrientingForReturn";i++)
+            {
+                Call(ant,"FixedUpdate");
+                Require(body.position==contactPosition && ant.CarriedFoodAmount==1f,"Orientation moved or lost food");
+            }
             Require(Get(ant,"currentState").ToString()=="ReturningToNest","Existing food return transition failed");
             Debug.Log("TARGET CHECK PASS: scent alone retains border; real contact collects without extra movement");
 

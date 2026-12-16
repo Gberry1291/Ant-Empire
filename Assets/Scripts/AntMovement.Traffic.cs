@@ -125,7 +125,10 @@ public partial class AntMovement
         Vector2 goal = fallback;
         if (!isFollowingBorder)
         {
-            if (taskNavigationDirection.sqrMagnitude > .001f) goal = taskNavigationDirection;
+            // Advertise the committed departure bearing to approaching peers while
+            // keeping the usual loaded right of way. The worker requests no travel.
+            if (currentState == AntState.OrientingForReturn) goal = returnHeading;
+            else if (taskNavigationDirection.sqrMagnitude > .001f) goal = taskNavigationDirection;
             else if (visualNavigationActive && VisualTargetValid) goal = visibleTargetPoint - Position;
             else if (investigationActive) goal = investigationDirection;
             else if (currentState == AntState.FollowingFoodTrail) goal = trailHeading;
@@ -235,6 +238,8 @@ public partial class AntMovement
                 Vector2 away = distance > .0001f ? -delta / distance : CoincidentAntSeparation(peer);
                 escape += away * (combined - distance + .05f);
             }
+            // Retain separation and retreat requests, without initiating a pass.
+            if (currentState == AntState.OrientingForReturn) continue;
             float ahead = Vector2.Dot(delta, trafficIntention);
             float across = Mathf.Abs(Vector2.Dot(delta, new Vector2(trafficIntention.y, -trafficIntention.x)));
             if (ahead < 0f || ahead > combined + Mathf.Max(antDetectionRadius, step * 2f) || across > combined + .04f) continue;
@@ -351,6 +356,11 @@ public partial class AntMovement
             return;
         }
         trafficOwnedStep |= trafficPassing;
+        if (currentState == AntState.OrientingForReturn && !trafficPassing)
+        {
+            if (escape.sqrMagnitude <= .000001f) return;
+            trafficOwnedStep = true;
+        }
         if (trafficPassing)
         {
             step = Mathf.Max(step, excavationTrafficBudget);

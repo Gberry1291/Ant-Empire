@@ -44,6 +44,7 @@ public static class FoodTrailDetectionValidation
             Debug.Log("TRAIL DETECTION CHECK PASS: local range, cell-edge sensing, threshold, strongest direction and translated grid");
 
             var ant=Ant(grid,new Vector2(2.5f,2.5f));int detects=0,losses=0;
+            Set(ant,"logFoodTrailDetection",true);
             Application.LogCallback capture=(message,stack,type)=>{if(message.StartsWith("[FoodTrail ")){if(message.Contains("] detected"))detects++;if(message.EndsWith("] lost"))losses++;}};
             Application.logMessageReceived+=capture;
             try

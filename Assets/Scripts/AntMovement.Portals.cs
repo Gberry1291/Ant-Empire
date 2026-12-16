@@ -40,6 +40,7 @@ public partial class AntMovement
     private bool Digging => excavationController != null && excavationController.ControlsMovement;
     public string BehaviorMode => Digging ? "Dig" : Depositing ? "Deposit Food" : "Explore";
     public string ImmediateObjective => InTransit ? "Cross portal" :
+        currentState == AntState.OrientingForReturn ? currentState.ToString() :
         Depositing ? "Clear entrance" : Digging ? excavationController.DiggingStatus :
         NeedsWorldChange ? "Reach portal" : currentState.ToString();
 

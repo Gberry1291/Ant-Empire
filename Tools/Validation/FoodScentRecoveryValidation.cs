@@ -79,6 +79,38 @@ public static class FoodScentRecoveryValidation
             Require((bool)Get(clear,"isFollowingBorder"),"Ordinary Useful route found exit remains enabled");
             Call(clear,"OnDisable");Require(!(bool)Get(clear,"isFollowingBorder"),"Safety cleanup failed");
             Debug.Log("RECOVERY CHECK PASS: ordinary exit disabled and safety cleanup retained");
+
+            var probe=Ant(source,4);Begin(probe);probe.speed=2;
+            probe.transform.rotation=Quaternion.Euler(0,0,73);
+            float step=probe.speed*Time.deltaTime;
+            int samples=Mathf.CeilToInt(.3f/Time.deltaTime)+1;
+            for(int i=0;i<samples;i++) Call(probe,"ConfirmFoodGradient",step);
+            Require((bool)Get(probe,"isFollowingBorder"),"Confirmation ignored actual travel");
+            Set(probe,"borderDistance",1f);
+            for(int i=0;i<samples;i++)
+            {
+                probe.GetComponent<Rigidbody2D>().position=i%2==0?Vector2.up*4:Vector2.right*4;
+                Call(probe,"ConfirmFoodGradient",step);
+            }
+            Require((bool)Get(probe,"isFollowingBorder"),"Different routes accumulated confirmation");
+            Set(probe,"trafficOwnedStep",true);Call(probe,"ConfirmFoodGradient",step);
+            Require((float)Get(probe,"gradientTime")==0,"Traffic preserved confirmation");
+            Set(probe,"trafficOwnedStep",false);
+            probe.GetComponent<Rigidbody2D>().position=Vector2.right*4;
+            var edge=new GameObject("Grazing obstacle");edge.layer=6;
+            edge.transform.position=new Vector2(3.3f,.15f);
+            edge.AddComponent<CircleCollider2D>().radius=.05f;Physics2D.SyncTransforms();
+            Call(probe,"ConfirmFoodGradient",step);
+            Require((float)Get(probe,"gradientTime")==0,"Center ray ignored footprint");
+            edge.transform.position=new Vector2(2.65f,0);Physics2D.SyncTransforms();
+            for(int i=0;i<samples && (bool)Get(probe,"isFollowingBorder");i++) Call(probe,"ConfirmFoodGradient",step);
+            Require(!(bool)Get(probe,"isFollowingBorder") && (string)Get(probe,"lastDetourResult")=="Clear food scent gradient" &&
+                Vector2.Dot(probe.transform.TransformDirection((Vector2)Get(probe,"generalDirection")),Vector2.left)>.99f &&
+                (float)Get(probe,"scentCheckTimer")==0 && Mathf.Abs((float)Get(probe,"lastScentStrength")-1.2f)<.001f,
+                "Short safe approach or rotated comparison baseline failed");
+            Begin(probe);source.enabled=false;Call(probe,"FollowScent");
+            Require(!(bool)Get(probe,"isFollowingBorder") && Get(probe,"trackedFoodScent")!=source,"Disabled source retained");
+            Debug.Log("RECOVERY CHECK PASS: travel, changing gradient, traffic reset, grazing footprint, short corridor, rotated handoff and disabled source");
             EditorApplication.Exit(0);
         }
         catch(Exception error) { Debug.LogException(error);EditorApplication.Exit(1); }

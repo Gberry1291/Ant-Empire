@@ -187,6 +187,8 @@ public static class PortalValidation
             float lastDelivery = Time.time;
             bool reportedGap = false;
             int lastCount = 0;
+            int orientations = 0;
+            var turning = new bool[n];
             until = Time.time + 60;
             while (Time.time < until)
             {
@@ -195,6 +197,13 @@ public static class PortalValidation
                 for (int i=0; i<n; i++)
                 {
                     var w = workers[i];
+                    bool orienting = w.ImmediateObjective == "OrientingForReturn";
+                    if (orienting)
+                    {
+                        Require(w.CurrentWorld == top && w.CarriedFoodAmount == 1 && !w.InTransit,"Invalid orientation");
+                        if (!turning[i]) orientations++;
+                    }
+                    turning[i] = orienting;
                     completed += w.Deliveries;
                     if (!loaded[i] && w.CarriedFoodAmount > 0)
                     {
@@ -237,8 +246,43 @@ public static class PortalValidation
             }
             Debug.Log($"PORTAL CHECK n={n} seconds=60 asc={asc} desc={desc} deliveries={deliveries} meanWait={wait/Math.Max(1,asc+desc):F3} blocked={up.Blocked+down.Blocked-blocked} stalls={stalls}");
             Require(deliveries >= 2*n, "Insufficient cycles");
+            Require(orientations > 0, "No post-harvest turn observed");
+            Debug.Log($"PORTAL CHECK n={n} observed turns={orientations}");
             yield return null;
         }
         Debug.Log("PORTAL CHECK PASS: continuous foraging");
+
+        // Approach from the opposite rim. Keep the food outside visual range
+        // until the worker has cleared the entrance.
+        food.transform.position = Vector2.up * 3.5f;
+        foreach (bool overlap in new[]{true,false})
+        {
+            // Remove previous colonies' established routes to isolate first discovery.
+            var grid = top.GetComponentInChildren<PheromoneGrid>();
+            typeof(PheromoneGrid).GetMethod("EvaporateFoodTrails",flags).Invoke(grid,new object[]{1000f});
+            food.GetComponent<FoodScent>().scentRadius = overlap ? 8f : 2f;
+            var worker = Worker(bottom, (overlap ? Vector2.down : Vector2.up) * 1.19f);
+            Set(worker,"debugNavigationEvents",true);
+            bool gradient = false, abandoned = false, followed = false;
+            until = Time.time + 90;
+            while (worker.Deliveries < 2 && Time.time < until)
+            {
+                yield return null;
+                Require(Pos(worker).magnitude >= .848f, "Entrance overlap");
+                if (worker.CurrentWorld != top || worker.InTransit || worker.CarriedFoodAmount > 0) continue;
+                string state = typeof(AntMovement).GetField("currentState",flags).GetValue(worker).ToString();
+                string reason = (string)typeof(AntMovement).GetField("navigationLastExitReason",flags).GetValue(worker);
+                gradient |= state == "FollowingScent" && reason == "Clear food scent gradient";
+                if (worker.Deliveries == 0)
+                {
+                    followed |= state == "FollowingScent";
+                    abandoned |= followed && state == "Exploring";
+                }
+            }
+            Debug.Log($"PORTAL CHECK overlap={overlap} gradient={gradient} abandonedFirst={abandoned} asc={worker.Ascents} desc={worker.Descents} deliveries={worker.Deliveries} stalls={worker.PortalStalls}");
+            Require(worker.Deliveries >= 2 && (!overlap || gradient && !abandoned), "Opposite rim foraging failed");
+            Object.Destroy(worker.gameObject);
+            yield return null;
+        }
     }
 }

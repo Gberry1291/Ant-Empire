@@ -9,6 +9,12 @@ public partial class AntMovement : MonoBehaviour
     public float zigZagAngle = 30f;
     public float zigZagTime = 0.5f;
 
+    [Header("Return Orientation")]
+    [SerializeField, Min(1f)] private float returnOrientationSpeed = 90f;
+    [SerializeField, Range(0f, 45f)] private float returnAlignmentTolerance = 5f;
+    private Vector2 returnHeading;
+    private bool orientToTrail;
+
     [Header("Exploration")]
     public float maxExplorationDistance = 8f;
     public float maximumExplorationDistance = 100f;
@@ -248,7 +254,7 @@ public partial class AntMovement : MonoBehaviour
             $"distanceSinceEntry={navigationDistanceSinceEntry:F3} borderDistance={borderDistance:F3} " +
             $"previousEntryDistance={previousEntryDistance:F3} position={Position.ToString("F3")} " +
             $"obstacle={(currentBorderObstacle != null ? currentBorderObstacle.name : "None")} " +
-            $"borderHeading={borderHeading.ToString("F3")} " +
+            $"borderHeading={borderHeading.ToString("F3")} attempts={failedBorderAttempts} gradient={gradientStatus} confirmation={gradientTime:F2} " +
             $"goalBefore={goalBefore.ToString("F3")} goalAfter={goalAfter.ToString("F3")}", this);
     }
 
@@ -631,20 +637,21 @@ public partial class AntMovement : MonoBehaviour
 
     float TrailSampleDistance => Mathf.Max(Mathf.Max(.1f, foodTrailSampleDistance), pheromoneGrid.cellSize);
 
-    void TryBeginFoodTrailFollowing()
+    Vector2 TryBeginFoodTrailFollowing()
     {
         bool inbound = carriedFoodAmount > 0f && IsHomeSeeking;
         if (inbound) EnsureReturnTrailSnapshot();
         if (pheromoneGrid == null || isFollowingBorder || visualTargetKind != VisualTargetKind.None || currentState == AntState.FollowingFoodTrail ||
-            (!inbound && (carriedFoodAmount > 0f || !IsFoodSearching))) return;
+            (!inbound && (carriedFoodAmount > 0f || !IsFoodSearching))) return Vector2.zero;
         // Existing scent/memory tasks only yield to an established local ribbon.
         bool needsEstablishedRoute = inbound || currentState == AntState.FollowingScent || currentState == AntState.ReturningToFood;
         bool oldPolarity = trailReturningHome;
         trailReturningHome = inbound;
-        if (needsEstablishedRoute && !TrySelectFoodTrailDirection(true, out _))
-        { trailReturningHome = oldPolarity; return; }
+        Vector2 selected = Vector2.zero;
+        if (needsEstablishedRoute && !TrySelectFoodTrailDirection(true, out selected))
+        { trailReturningHome = oldPolarity; return Vector2.zero; }
         float retryRadius = Mathf.Max(foodTrailDetectionRadius, TrailSampleDistance * 2f);
-        if (Time.time < failedTrailUntil && Vector2.Distance(Position, failedTrailPosition) <= retryRadius) return;
+        if (Time.time < failedTrailUntil && Vector2.Distance(Position, failedTrailPosition) <= retryRadius) return Vector2.zero;
         trailResumeState = currentState;
         StopScentInvestigation(false); // An established route outranks extended investigation.
         currentState = AntState.FollowingFoodTrail;
@@ -654,6 +661,7 @@ public partial class AntMovement : MonoBehaviour
         trailJoined = trailBorderRouteValid = trailLeftLoopStart = false;
         boundaryTurning = sniffingAtBoundary = committedAfterSniff = false;
         LogFoodTrailTransition("Approaching food trail");
+        return selected;
     }
 
     bool TrySelectFoodTrailDirection(bool initial, out Vector2 selected)
@@ -1165,7 +1173,7 @@ public partial class AntMovement : MonoBehaviour
         else if (legDistance >= committedRelocationDistance) StartSniffing();
     }
 
-    private enum AntState { Exploring, SearchingForUnexplored, FollowingScent, Collecting, ReturningToNest, AtNest, ShouldBeHome, FollowingNestScent, ReturningToFood, PersistentSearch, Resting, FollowingFoodTrail }
+    private enum AntState { Exploring, SearchingForUnexplored, FollowingScent, Collecting, ReturningToNest, AtNest, ShouldBeHome, FollowingNestScent, ReturningToFood, PersistentSearch, Resting, FollowingFoodTrail, OrientingForReturn }
     private AntState currentState = AntState.Exploring;
     private PheromoneGrid pheromoneGrid;
     private Vector2 nestPosition;
@@ -1221,6 +1229,7 @@ public partial class AntMovement : MonoBehaviour
 
     void FixedUpdate()
     {
+        scentHandoff = false;
         portalSteering = false;
         if (InTransit) { passage.from.Advance(passage); return; }
         if (currentState != AntState.FollowingFoodTrail) trailPhase = FoodTrailPhase.None;
@@ -1240,18 +1249,35 @@ public partial class AntMovement : MonoBehaviour
             currentState == AntState.Resting || currentState == AntState.ShouldBeHome)) EndBorder("Behavior paused or completed");
 
         ValidateTrafficTask();
+        if (currentState == AntState.OrientingForReturn)
+        {
+            // Only safety retreats and emergency separation may translate the body.
+            CommitAntAwareMovementWithTrafficBudget(Vector2.zero, 0f, speed * Time.deltaTime, false);
+            Vector2 retreat = Position - positionBeforeMovement;
+            if (retreat.sqrMagnitude > 0f)
+            {
+                homeVector -= (Vector2)(directionEstimationRotation * retreat) * distanceEstimationScale;
+                if (!orientToTrail) returnHeading = RelativeReturnHeading();
+            }
+            if (!trafficOwnedStep && !trafficPassing) OrientForReturn();
+            return;
+        }
         bool excavationStep = excavationController != null && excavationController.TryHandleFixedStep(Time.deltaTime);
         if (!excavationStep && HandlePortalStep())
         {
+            ResetGradient("Portal steering");
             if (!Underground)
                 DepositFoodTrailForMovement(positionBeforeMovement, Position - positionBeforeMovement, AntState.ReturningToNest);
             return;
         }
-        if (!excavationStep)
+        if (excavationStep) ResetGradient("Excavation steering");
+        else
         {
             UpdateVision();
             UpdateActiveSniff();
-            if (!TryNavigateVisually() && !TryInvestigateScent()) switch (currentState)
+            if (TryNavigateVisually() || TryInvestigateScent())
+                ResetGradient("Visual or investigation steering");
+            else switch (currentState)
             {
                 case AntState.Exploring: Explore(); break;
                 case AntState.SearchingForUnexplored: SearchForUnexplored(); break;
@@ -1314,7 +1340,7 @@ public partial class AntMovement : MonoBehaviour
 
         // Scent following moves along generalDirection rather than currentDirection.
         // Keep the steering heading aligned with that motion for a smooth return.
-        if (!antMovementAdjusted && (currentState == AntState.FollowingScent || currentState == AntState.FollowingNestScent) && displacement.sqrMagnitude > 0f)
+        if (!antMovementAdjusted && !scentHandoff && (currentState == AntState.FollowingScent || currentState == AntState.FollowingNestScent) && displacement.sqrMagnitude > 0f)
             currentDirection = displacement.normalized;
 
         // Finish tracking the arrival step before resetting navigation for a new trip.
@@ -1746,6 +1772,7 @@ public partial class AntMovement : MonoBehaviour
             return;
 
         contactedFoodSource = source;
+        if (isFollowingBorder) EndBorder("Food reached");
         collectionTimer = 0f;
         carriedFoodAmount = 0f;
         currentState = AntState.Collecting;
@@ -1778,9 +1805,51 @@ public partial class AntMovement : MonoBehaviour
             }
         }
         contactedFoodSource = null;
-        currentState = carriedFoodAmount > 0f
-            ? AntState.ReturningToNest
-            : AntState.Exploring;
+        if (carriedFoodAmount <= 0f) { currentState = AntState.Exploring; return; }
+
+        // Use the established inbound join, including its snapshot and failed-segment memory.
+        ClearVisualContact(false);
+        currentState = AntState.ReturningToNest;
+        returnHeading = pheromoneGrid != null && pheromoneGrid.TrySenseFoodTrail(Position,
+            foodTrailDetectionRadius, foodTrailDetectionThreshold, out _, out detectedFoodTrailDirection,
+            returnTrailGeneration) ? TryBeginFoodTrailFollowing() : Vector2.zero;
+        orientToTrail = currentState == AntState.FollowingFoodTrail;
+        currentState = AntState.OrientingForReturn;
+        currentDirection = generalDirection = transform.up;
+        if (orientToTrail) trailHeading = returnHeading;
+        else returnHeading = RelativeReturnHeading();
+        trafficIntention = returnHeading;
+    }
+
+    Vector2 RelativeReturnHeading() => homeVector.sqrMagnitude > .000001f ? homeVector.normalized : currentDirection;
+    float ReturnAngle => Mathf.Atan2(returnHeading.y, returnHeading.x) * Mathf.Rad2Deg - 90f;
+    float RemainingReturnAngle => Mathf.Abs(Mathf.DeltaAngle(movementBody.rotation, ReturnAngle));
+
+    void OrientForReturn()
+    {
+        // Local +Y is sprite forward. The centered circular footprint is invariant under rotation.
+        float angle = Mathf.MoveTowardsAngle(movementBody.rotation, ReturnAngle,
+            Mathf.Max(1f, returnOrientationSpeed) * Time.deltaTime);
+        transform.rotation = Quaternion.Euler(0f, 0f, angle);
+        movementBody.rotation = angle;
+        currentDirection = generalDirection = transform.up;
+        if (RemainingReturnAngle > returnAlignmentTolerance) return;
+
+        // Recheck just once at handoff. An expired trail can only fall back to PI.
+        if (orientToTrail && (pheromoneGrid == null || pheromoneGrid != returnTrailGrid ||
+            !TrySelectFoodTrailDirection(true, out Vector2 route) || Vector2.Dot(route, returnHeading) < .99f))
+        {
+            orientToTrail = trailReturningHome = false;
+            returnHeading = RelativeReturnHeading();
+            if (RemainingReturnAngle > returnAlignmentTolerance) return;
+        }
+        currentState = orientToTrail ? AntState.FollowingFoodTrail : AntState.ReturningToNest;
+        if (!orientToTrail) return;
+        trailHeading = returnHeading;
+        trailPhase = FoodTrailPhase.Approaching;
+        if (FollowingTrailStrength(Position) >= Mathf.Max(.00001f, foodTrailDetectionThreshold))
+            SetFoodTrailTravel(true);
+        trailSteeringTimer = Mathf.Max(.05f, foodTrailDetectionInterval) + Time.deltaTime;
     }
 
     void Explore()
@@ -2356,31 +2425,100 @@ public partial class AntMovement : MonoBehaviour
 
     private float minimumBorderFoodScent;
     private FoodScent borderFoodScentSource;
+    private Vector2 scentCandidate, confirmationHeading;
+    private float gradientTime, gradientFree, borderTurn;
+    private bool scentHandoff;
+    private string gradientStatus, borderEntry;
+    private bool ValidFoodSignal => trackedFoodScent != null && trackedFoodScent.isActiveAndEnabled &&
+        trackedFoodScent.scentRadius > 0 && WorldContext.Same(this, trackedFoodScent) &&
+        (!trackedFoodScent.TryGetComponent<FoodSource>(out var food) || !food.IsDepleted);
+    private bool WeakRecoveryReady(float strength) => trackedFoodScent.scentStrength > 0f &&
+        minimumBorderFoodScent <= trackedFoodScent.scentStrength * .25f &&
+        strength >= minimumBorderFoodScent + trackedFoodScent.scentStrength * .1f;
+
+    void ResetGradient(string reason)
+    {
+        gradientStatus = reason;
+        gradientTime = 0;
+        confirmationHeading = Vector2.zero;
+    }
+
+    void ResumeFoodHeading(Vector2 heading, string reason)
+    {
+        EndBorder(reason);
+        generalDirection = transform.InverseTransformDirection(heading);
+        currentDirection = heading;
+        scentHandoff = true;
+    }
+
+    float GradientProbe(float step) => Mathf.Max(step, Mathf.Max(obstacleDetectionDistance,
+        Mathf.Min(borderExitClearance, speed * scentCheckTime)));
+
+    // Called after the sole movement commit, so both the sample and the baseline
+    // belong to the endpoint. The next tick starts direct navigation.
+    void ConfirmFoodGradient(float step)
+    {
+        scentCandidate = Vector2.zero;
+        gradientFree = 0;
+        if (TrafficOwnsSteering || trafficOwnedStep || antMovementAdjusted || antMovementBlocked)
+        { ResetGradient("Traffic"); return; }
+        if (!ValidFoodSignal) { ResetGradient("Source unavailable"); return; }
+        float strength = trackedFoodScent.GetScentStrength(Position);
+        if (borderFoodScentSource != trackedFoodScent)
+        {
+            ResetGradient("Source changed");
+            borderFoodScentSource = trackedFoodScent;
+            minimumBorderFoodScent = strength;
+        }
+        scentCandidate = BorderGoal(requireScentGradient: true);
+        if (strength <= 0 || scentCandidate.sqrMagnitude < .001f ||
+            trackedFoodScent.GetScentStrength(Position + scentCandidate * Mathf.Max(.05f, physicalRadius)) <= strength)
+        { ResetGradient("No local increase"); return; }
+        // A shallow diagonal back along a long wall can clear the lookahead
+        // while pointing straight back into the same surface farther along.
+        if (Vector2.Dot(scentCandidate, borderHeading) < 0f && Vector2.Dot(scentCandidate, borderNormal) < 0f)
+        { ResetGradient("Back toward followed surface"); return; }
+        // Match direct obstacle sensing and cover at least one comparison interval
+        // (bounded by the usual exit probe). Never shorten below direct sensing.
+        float required = GradientProbe(step);
+        gradientFree = ObstacleFreeDistance(scentCandidate, required, out _);
+        if (gradientFree < required) { ResetGradient("Blocked corridor"); return; }
+        if (!MovementEndpointAllowed(Position + scentCandidate * step))
+        { ResetGradient("Invalid endpoint"); return; }
+        // Compare against the first sample, so incremental drift cannot accumulate.
+        if (Vector2.Dot(confirmationHeading, scentCandidate) < .94f) // About 20 degrees.
+        {
+            ResetGradient("Direction changed");
+            confirmationHeading = scentCandidate;
+        }
+        gradientTime += Time.deltaTime;
+        if (borderDistance < Mathf.Max(.25f, physicalRadius * 2f)) { gradientStatus = "Minimum travel"; return; }
+        if (gradientTime < Mathf.Max(.05f, borderExitConfirmation)) { gradientStatus = "Confirming"; return; }
+        gradientStatus = "Confirmed";
+        ResumeFoodHeading(scentCandidate, "Clear food scent gradient");
+    }
 
     bool TryExitBorderOnFoodScentRecovery(float currentStrength)
     {
-        if (!isFollowingBorder || currentState != AntState.FollowingScent || trackedFoodScent == null)
+        if (!isFollowingBorder || currentState != AntState.FollowingScent || !ValidFoodSignal ||
+            TrafficOwnsSteering || trafficOwnedStep || visualNavigationActive || investigationActive || portalSteering || excavationTravelActive)
             return false;
         // Do not combine a minimum from one source with another source's scale.
         if (borderFoodScentSource != trackedFoodScent)
         {
+            ResetGradient("Source changed");
             borderFoodScentSource = trackedFoodScent;
             minimumBorderFoodScent = currentStrength;
             return false;
         }
         minimumBorderFoodScent = Mathf.Min(minimumBorderFoodScent, currentStrength);
-        float sourceStrength = trackedFoodScent.scentStrength;
-        if (sourceStrength <= 0f || minimumBorderFoodScent > sourceStrength * .25f ||
-            currentStrength < minimumBorderFoodScent + sourceStrength * .1f)
-            return false;
+        if (!WeakRecoveryReady(currentStrength)) return false;
 
         Vector2 recoveredDirection = BorderGoal(requireScentGradient: true);
         if (recoveredDirection.sqrMagnitude < .001f) return false; // Never reuse the old heading.
         float clearance = Mathf.Max(obstacleDetectionDistance, borderExitClearance);
         if (ObstacleFreeDistance(recoveredDirection, clearance, out _) < clearance) return false;
-        EndBorder("Food scent recovered"); // Preserves the current-strength baseline.
-        generalDirection = transform.InverseTransformDirection(recoveredDirection);
-        scentCheckTimer = 0f;
+        ResumeFoodHeading(recoveredDirection, "Food scent recovered");
         return true;
     }
 
@@ -2404,15 +2542,30 @@ public partial class AntMovement : MonoBehaviour
 
     void FollowScent()
     {
+        if (isFollowingBorder && !ValidFoodSignal)
+        {
+            EndBorder("Tracked food unavailable");
+            trackedFoodScent = null;
+            ResumeExploration();
+            CheckForFoodScent();
+            if (currentState == AntState.FollowingScent)
+                generalDirection = transform.InverseTransformDirection(currentDirection);
+            return;
+        }
         // Keep the existing scent goal; only execution is collision constrained.
         MoveWithObstacles(transform.TransformDirection(generalDirection));
+        if (currentState != AntState.FollowingScent) return;
         scentCheckTimer += Time.deltaTime;
-        if (scentCheckTimer < scentCheckTime) return;
-        float currentScent = GetCurrentFoodScent();
-        // Recovery hands steering back next tick; do not compare against the
-        // baseline that EndBorder has just reset on this same sample.
-        if (TryExitBorderOnFoodScentRecovery(currentScent)) return;
-        UpdateScentDirection(currentScent);
+        if (scentCheckTimer >= scentCheckTime)
+        {
+            float currentScent = GetCurrentFoodScent();
+            if (TryExitBorderOnFoodScentRecovery(currentScent)) return;
+            UpdateScentDirection(currentScent);
+        }
+        if (!isFollowingBorder) return;
+        if (speed <= 0 || visualNavigationActive || investigationActive || portalSteering || excavationTravelActive)
+            ResetGradient("Steering suspended");
+        else ConfirmFoodGradient(speed * Time.deltaTime);
     }
 
     void UpdateScentDirection(float currentScent)
@@ -2437,7 +2590,7 @@ public partial class AntMovement : MonoBehaviour
 
     float GetCurrentFoodScent()
     {
-        if (isFollowingBorder) return trackedFoodScent != null ? trackedFoodScent.GetScentStrength(Position) : 0f;
+        if (isFollowingBorder) return ValidFoodSignal ? trackedFoodScent.GetScentStrength(Position) : 0f;
         float strongest = 0f;
         var foodSources = FoodScent.ActiveSources;
         foreach (FoodScent food in foodSources)
@@ -2467,8 +2620,37 @@ public partial class AntMovement : MonoBehaviour
     private FoodScent trackedFoodScent;
     private string lastDetourResult = "None";
     private AntState borderBehavior;
-    public string NavigationStatus => $"Behavior: {currentState}\nNavigation: {(visualNavigationActive ? isFollowingBorder ? "Visual / FollowingBorder" : "Visual" : isFollowingBorder ? "FollowingBorder" : "Direct")}\nFollowing side: {(isFollowingBorder ? borderSide > 0 ? "Left" : "Right" : "None")}\nCurrent obstacle: {(currentBorderObstacle != null ? currentBorderObstacle.name : "None")}\nBorder distance traveled: {borderDistance:F1}\nDistance from starting point: {(isFollowingBorder ? Vector2.Distance(Position, borderStartPosition) : 0f):F1}\nLoop detection armed: {BorderLoopArmed}\nLast detour result: {lastDetourResult}";
-    private bool BorderLoopArmed => !borderAnchorPending && borderLeftStart && borderDistance >= Mathf.Max(.1f, borderMinimumLoopDistance);
+    public string NavigationStatus
+    {
+        get
+        {
+            string mode = currentState == AntState.OrientingForReturn ? "In-place turn" :
+                isFollowingBorder ? "FollowingBorder" : "Direct";
+            string status = $"Behavior: {currentState}\nNavigation: {(visualNavigationActive ? "Visual / " : "")}{mode}" +
+                $"\nFailed attempts: {failedBorderAttempts}\nLast exit: {navigationLastExitReason}";
+            if (currentState == AntState.OrientingForReturn)
+                return status + $"\nStrategy: {(orientToTrail ? "Food Trail" : "Path Integration")}" +
+                    $"\nReturn heading: {returnHeading:F2}\nRemaining: {RemainingReturnAngle:F1}°" +
+                    $"\nInterrupted by traffic: {trafficOwnedStep || trafficPassing}";
+            if (!isFollowingBorder) return status;
+            status += $"\nEntry: {borderEntry}, now {borderBehavior}\nFollowing side: {(borderSide > 0 ? "Left" : "Right")}" +
+                $"\nCurrent obstacle: {(currentBorderObstacle != null ? currentBorderObstacle.name : "None")}" +
+                $"\nBorder travel: {borderDistance:F2}\nAnchor: {(borderAnchorPending ? "pending" : "set")}, distance {Vector2.Distance(Position,borderStartPosition):F2}" +
+                $"\nLoop armed: {BorderLoopArmed}, net turn {borderTurn:F0}°";
+            if (currentState != AntState.FollowingScent || visualNavigationActive || investigationActive || portalSteering || excavationTravelActive)
+                return status + $"\nGoal: {borderGoalDirection:F2}, clear for {borderClearTime:F2}s";
+            if (!ValidFoodSignal) return status + "\nTracked food unavailable";
+            float value = trackedFoodScent.GetScentStrength(Position);
+            return status + $"\nFood: {value:F4}, sampled minimum: {minimumBorderFoodScent:F4}" +
+                $"\nWeak thresholds met: {WeakRecoveryReady(value)}\nGradient candidate: {scentCandidate:F3}" +
+                $"\nSwept clearance: {gradientFree:F2} / {GradientProbe(speed * Time.fixedDeltaTime):F2}" +
+                $"\nGradient exit: {gradientStatus} ({gradientTime:F2} / {borderExitConfirmation:F2}s)";
+        }
+    }
+    private bool CompactCircuit => Mathf.Abs(borderTurn) >= 360f - Mathf.Min(55f, borderLoopHeadingTolerance) &&
+        borderDistance >= Mathf.Max(.25f, physicalRadius * 4f);
+    private bool BorderLoopArmed => isFollowingBorder && !borderAnchorPending &&
+        (CompactCircuit || borderLeftStart && borderDistance >= Mathf.Max(.1f, borderMinimumLoopDistance));
     private static Vector2 LeftNormal(Vector2 vector) => new Vector2(-vector.y, vector.x);
 
     void BeginBorder(RaycastHit2D hit)
@@ -2489,6 +2671,10 @@ public partial class AntMovement : MonoBehaviour
             ? (Random.value < .5f ? 1 : -1) : leftScore > rightScore ? 1 : -1;
         if (!retry) failedBorderAttempts = 0;
         isFollowingBorder = avoidanceActive = true;
+        borderEntry = portalSteering ? "Portal" : excavationTravelActive ? "Excavation" :
+            visualNavigationActive ? "Visual" : investigationActive ? "Investigation" : currentState.ToString();
+        ResetGradient("Entry");
+        borderTurn = 0;
         borderBehavior = currentState;
         currentBorderObstacle = hit.collider;
         borderStartPosition = Position;
@@ -2496,7 +2682,7 @@ public partial class AntMovement : MonoBehaviour
         borderHeading = borderStartDirection = tangent * borderSide;
         borderGoalDirection = desiredMovement;
         borderFoodScentSource = trackedFoodScent;
-        minimumBorderFoodScent = trackedFoodScent != null
+        minimumBorderFoodScent = ValidFoodSignal
             ? trackedFoodScent.GetScentStrength(Position) : float.PositiveInfinity;
         borderDistance = borderClearTime = borderStalledTime = borderGoalCheckTime = 0f;
         borderLeftStart = borderReversed = false;
@@ -2518,9 +2704,14 @@ public partial class AntMovement : MonoBehaviour
         // Log after the mode changes, before clearing the collider reference.
         if (wasFollowing) LogNavigationEvent("BorderExited");
         currentBorderObstacle = null;
+        borderFoodScentSource = null;
+        borderAnchorPending = borderLeftStart = false;
+        borderGoalDirection = scentCandidate = Vector2.zero;
+        borderClearTime = borderGoalCheckTime = gradientFree = 0;
+        ResetGradient("Inactive");
         lastDetourResult = result;
         scentCheckTimer = 0f;
-        if (currentState == AntState.FollowingScent && trackedFoodScent != null)
+        if (currentState == AntState.FollowingScent && ValidFoodSignal)
             lastScentStrength = trackedFoodScent.GetScentStrength(Position);
         else if (currentState == AntState.FollowingNestScent)
             lastScentStrength = GetNestScentStrength();
@@ -2537,6 +2728,7 @@ public partial class AntMovement : MonoBehaviour
         if (currentState == AntState.ReturningToFood) return (rememberedFoodDestination + homeVector).normalized;
         if (currentState != AntState.FollowingScent && currentState != AntState.FollowingNestScent)
             return generalDirection.normalized;
+        if (currentState == AntState.FollowingScent && !ValidFoodSignal) return Vector2.zero;
         // Four local antenna samples, never the food source's coordinates.
         float sample = Mathf.Max(.05f, physicalRadius);
         Vector2 gradient = new Vector2(
@@ -2550,7 +2742,7 @@ public partial class AntMovement : MonoBehaviour
     {
         return currentState == AntState.FollowingNestScent
             ? nestScent != null ? nestScent.GetScentStrength(point) : 0f
-            : trackedFoodScent != null ? trackedFoodScent.GetScentStrength(point) : 0f;
+            : trackedFoodScent.GetScentStrength(point);
     }
 
     void FailBorder(string reason)
@@ -2587,7 +2779,7 @@ public partial class AntMovement : MonoBehaviour
     void MoveAlongBorder(float step)
     {
         if (borderBehavior != currentState)
-        { borderBehavior = currentState; borderGoalCheckTime = borderClearTime = 0f; }
+        { borderBehavior = currentState; borderGoalCheckTime = borderClearTime = 0f; ResetGradient("Behavior changed"); }
         borderGoalCheckTime -= Time.deltaTime;
         if (excavationTravelActive || currentState == AntState.ReturningToNest || currentState == AntState.FollowingFoodTrail || borderGoalCheckTime <= 0f)
         {
@@ -2612,7 +2804,8 @@ public partial class AntMovement : MonoBehaviour
         }
         // Only PI-based homing may use this exit. Food seeking keeps its
         // separate scent-recovery handoff and never uses a goal-clear exit.
-        if (currentState == AntState.ReturningToNest && goalClear &&
+        bool behaviorSteering = !portalSteering && !excavationTravelActive && !visualNavigationActive && !investigationActive;
+        if (behaviorSteering && currentState == AntState.ReturningToNest && goalClear &&
             borderDistance >= Mathf.Max(.25f, physicalRadius * 2f) &&
             borderClearTime >= Mathf.Max(.05f, borderExitConfirmation) &&
             homeVector.magnitude + Mathf.Max(.01f, borderHomeProgressTolerance) <= borderEntryHomeDistance)
@@ -2623,7 +2816,7 @@ public partial class AntMovement : MonoBehaviour
             return;
         }
 
-        if (currentState == AntState.FollowingFoodTrail && trailBorderRouteValid && goalClear &&
+        if (behaviorSteering && currentState == AntState.FollowingFoodTrail && trailBorderRouteValid && goalClear &&
             borderDistance >= Mathf.Max(.25f, physicalRadius * 2f) &&
             borderClearTime >= Mathf.Max(.05f, borderExitConfirmation))
         {
@@ -2652,29 +2845,36 @@ public partial class AntMovement : MonoBehaviour
             if (hit.collider != null && hit.distance < nearest)
             { nearest = hit.distance; surface = hit; }
         }
+        // At the outer edge of sensing, the normal can fall between all three
+        // probes. Recheck the last inward direction before curling in free space.
+        if (surface.collider == null && borderNormal.sqrMagnitude > .001f)
+            SenseObstacle(-borderNormal, sense + step, out surface);
         float forwardFree = SenseObstacle(borderHeading, Mathf.Max(step, physicalRadius + preferredClearance), out var front);
         if (front.collider != null && forwardFree < step + obstacleClearance) surface = front;
         Vector2 intended;
+        float gap = float.PositiveInfinity;
         if (surface.collider != null)
         {
             currentBorderObstacle = surface.collider; // Preserve the attempt across collider changes.
             borderNormal = surface.normal;
             Vector2 tangent = LeftNormal(borderNormal) * borderSide;
-            float gap = Vector2.Dot(Position - surface.point, borderNormal) - physicalRadius;
-            // Entry sensing may start well away from the wall. Anchor once at
-            // the acquired boundary so the initial approach cannot hide a circuit.
-            if (borderAnchorPending && gap <= preferredClearance + .15f && borderDistance >= physicalRadius)
-            {
-                borderAnchorPending = false;
-                borderStartPosition = Position;
-                borderStartDirection = borderHeading;
-                borderLeftStart = false;
-            }
+            gap = Vector2.Dot(Position - surface.point, borderNormal) - physicalRadius;
             float correction = Mathf.Clamp((preferredClearance - gap) * borderCorrectionStrength, -.65f, .65f);
             intended = (tangent + borderNormal * correction).normalized;
         }
         else
             intended = Quaternion.Euler(0f, 0f, borderSide * 30f) * borderHeading;
+
+        // Prefer settled contact, but arm even if repeated curls never find it.
+        if (borderAnchorPending && borderDistance >= physicalRadius &&
+            (gap <= preferredClearance + .15f || borderDistance >= sense))
+        {
+            borderAnchorPending = false;
+            borderStartPosition = Position;
+            borderStartDirection = borderHeading;
+            borderTurn = 0;
+            borderLeftStart = false;
+        }
 
         Vector2 selected = Vector2.zero;
         float best = float.NegativeInfinity;
@@ -2689,12 +2889,19 @@ public partial class AntMovement : MonoBehaviour
         }
         Vector2 before = Position;
         if (selected.sqrMagnitude > .001f) ExecuteBorderStep(selected, step);
+        else antMovementBlocked = false; // No traffic commit this tick. Do not inherit a prior wait.
         float traveled = Vector2.Distance(before, Position);
         borderDistance += traveled;
         float fromStart = Vector2.Distance(Position, borderStartPosition);
         if (fromStart > Mathf.Max(.1f, borderLoopPositionTolerance) * 2f) borderLeftStart = true;
         if (traveled > .00001f)
-        { borderHeading = antMovementAdjusted ? selected : executedMovement; borderStalledTime = 0f; }
+        {
+            Vector2 nextHeading = antMovementAdjusted ? selected : executedMovement;
+            if (!antMovementAdjusted && !borderAnchorPending)
+                borderTurn += Vector2.SignedAngle(borderHeading, nextHeading);
+            borderHeading = nextHeading;
+            borderStalledTime = 0f;
+        }
         else if (!antMovementBlocked)
         {
             borderStalledTime += Time.deltaTime;
@@ -2706,6 +2913,9 @@ public partial class AntMovement : MonoBehaviour
                     borderReversed = true;
                     borderSide = -borderSide;
                     borderHeading = -borderHeading;
+                    borderTurn = 0;
+                    borderStartPosition = Position;
+                    ResetGradient("Reversed");
                     borderLeftStart = false;
                     borderStartDirection = borderHeading;
                     navigationReportedBorderHeading = borderHeading;
@@ -2715,8 +2925,12 @@ public partial class AntMovement : MonoBehaviour
             }
         }
         ObserveNavigationDirectionEvent();
-        if (isFollowingBorder && BorderLoopArmed && !goalClear &&
-            fromStart <= Mathf.Max(.1f, borderLoopPositionTolerance) &&
+        // A clear cached goal alone does not imply a usable exit. Each authority
+        // above has already had its opportunity to take a confirmed route.
+        float returnTolerance = Mathf.Max(.1f, borderLoopPositionTolerance);
+        if (!borderLeftStart) returnTolerance = Mathf.Min(returnTolerance, physicalRadius * 2f);
+        if (BorderLoopArmed && traveled > .00001f && !antMovementAdjusted &&
+            fromStart <= returnTolerance &&
             Vector2.Dot(borderHeading, borderStartDirection) >= Mathf.Cos(borderLoopHeadingTolerance * Mathf.Deg2Rad))
             FailBorder("Likely unsuccessful loop");
     }

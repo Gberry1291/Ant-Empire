@@ -456,10 +456,106 @@ public static class AdvancedNavigationValidation
         Debug.Log("PHASE6 CHECK PASS: six simultaneous loaded returns, safe nest congestion and all deliveries");Clear();
     }
 
+    static void CheckOrientation()
+    {
+        var empty=Ant(Grid(),new Vector2(8,0),Vector2.right,"Collecting");
+        var unavailable=Food(Pos(empty)).GetComponent<FoodSource>();
+        Set(unavailable,"collectionTime",0f);unavailable.enabled=false;
+        Set(empty,"contactedFoodSource",unavailable);Step(empty);
+        Require(empty.CarriedFoodAmount==0 && Get(empty,"currentState").ToString()=="Exploring","Failed pickup started orientation");
+        Clear();
+        foreach(float turn in new[]{45f,-90f,180f})
+        {
+            var grid=Grid();
+            var ant=Ant(grid,new Vector2(8,0),Vector2.left,"Collecting");
+            var body=ant.GetComponent<Rigidbody2D>();
+            body.rotation=90-turn;
+            Physics2D.SyncTransforms();
+            var source=Food(Pos(ant)).GetComponent<FoodSource>();
+            Set(source,"collectionTime",0f);Set(ant,"contactedFoodSource",source);
+            Step(ant);
+            Require(Get(ant,"currentState").ToString()=="OrientingForReturn" && !(bool)Get(ant,"orientToTrail"),"Missing PI turn");
+            float elapsed=0, arc=0;
+            while(Get(ant,"currentState").ToString()=="OrientingForReturn" && elapsed<3)
+            {
+                float before=body.rotation;
+                Step(ant);
+                float delta=Mathf.DeltaAngle(before,body.rotation);
+                Require(Mathf.Abs(delta)<=90*Time.deltaTime+.001f && (turn==180 || delta*turn>=0),"Wrong turn rate or sign");
+                arc+=Mathf.Abs(delta);elapsed+=Time.deltaTime;
+                Require(Pos(ant)==new Vector2(8,0) && (Vector2)Get(ant,"homeVector")==-Pos(ant) &&
+                    ant.CarriedFoodAmount==1 && grid.FoodTrailGeneration==0 && (float)Get(ant,"depositionTravel")==0,
+                    "Turn moved, deposited, or lost load");
+                Require(Vector2.Dot(ant.transform.up,(Vector2)Get(ant,"currentDirection"))>.9999f &&
+                    Mathf.Abs(Mathf.DeltaAngle(ant.transform.eulerAngles.z,body.rotation))<.01f,"Body, sprite and heading diverged");
+            }
+            Require(Get(ant,"currentState").ToString()=="ReturningToNest" && Mathf.Abs(Mathf.DeltaAngle(body.rotation,90))<=5.01f &&
+                Mathf.Abs(arc-Mathf.Abs(turn))<=5.01f && Mathf.Abs(elapsed-Mathf.Abs(turn)/90)<=.06f+Time.deltaTime,"Incorrect turn duration");
+            if(turn==180) { Wall(new Vector2(7.4f,0),new Vector2(.1f,2));Physics2D.SyncTransforms(); }
+            Step(ant);
+            Require(grid.FoodTrailGeneration>0 && (turn==180 ? (bool)Get(ant,"isFollowingBorder") : Pos(ant).x<8),"Return movement or deposit missing");
+            Debug.Log($"RETURN TRAIL CHECK PASS: turn={turn} arc={arc:F2} seconds={elapsed:F2}, stationary, PI, heading, deposit and handoff");
+            Clear();
+        }
+        foreach(bool evaporate in new[]{false,true})
+        {
+            var grid=Grid();
+            for(int x=2;x<17;x++)grid.AddFoodTrailPheromone(new Vector2(x+.5f,.5f),x>10?1:.4f);
+            var ant=Ant(grid,new Vector2(10.5f,.5f),Vector2.right,"Collecting");
+            Set(ant,"homeVector",new Vector2(-8,4));
+            var source=Food(Pos(ant)).GetComponent<FoodSource>();
+            Set(source,"collectionTime",0f);Set(ant,"contactedFoodSource",source);Step(ant);
+            Vector2 heading=(Vector2)Get(ant,"returnHeading");
+            Require((bool)Get(ant,"orientToTrail") && heading.x<-.9f,"Wrong trail polarity");
+            if(evaporate){grid.foodTrailEvaporationRate=1;Call(grid,"EvaporateFoodTrails",1000f);}
+            for(int i=0;i<500 && Get(ant,"currentState").ToString()=="OrientingForReturn";i++) Step(ant);
+            Require(Get(ant,"currentState").ToString()==(evaporate?"ReturningToNest":"FollowingFoodTrail") &&
+                Pos(ant)==new Vector2(10.5f,.5f) && ant.CarriedFoodAmount==1,"Trail handoff or fallback failed");
+            Step(ant);
+            Require(Pos(ant).x<10.5f && (evaporate || (Vector2)Get(ant,"trailHeading")==heading),"First step lost committed route");
+            Debug.Log($"RETURN TRAIL CHECK PASS: established inbound turn, evaporated={evaporate}");
+            Clear();
+        }
+        CheckInterruptedOrientation();
+    }
+
+    static void CheckInterruptedOrientation()
+    {
+        var grid=Grid();
+        var worker=Ant(grid,new Vector2(8,0),Vector2.right,"Collecting");
+        var priority=Ant(grid,new Vector2(9,0),Vector2.left,"Collecting");
+        if(worker.GetEntityId().GetHashCode()<priority.GetEntityId().GetHashCode())
+            (worker,priority)=(priority,worker);
+        var requester=Ant(grid,Pos(worker)+Vector2.left*.45f,Vector2.left);
+        Body(worker);Body(requester);
+        Set(priority,"carriedFoodAmount",1f);State(priority,"ReturningToNest");
+        var source=Food(Pos(worker)).GetComponent<FoodSource>();
+        Set(source,"collectionTime",0f);Set(worker,"contactedFoodSource",source);Step(worker);
+        // Seed a valid higher-priority retreat chain. Only the traffic solver can move this worker.
+        Set(requester,"trafficPeer",priority);Set(requester,"trafficReference",Vector2.left);
+        Call(requester,"BeginRetreat");Set(requester,"retreatSpaceRequest",worker);
+        Vector2 start=Pos(worker);
+        Step(worker);
+        Require((bool)Get(worker,"trafficOwnedStep") && Pos(worker)!=start &&
+            Get(worker,"currentState").ToString()=="OrientingForReturn" && worker.transform.up==Vector3.up &&
+            Vector2.Distance((Vector2)Get(worker,"homeVector"),-Pos(worker))<.001f && grid.FoodTrailGeneration==0,
+            "Safety retreat lost priority, PI or stationary turn");
+        Call(requester,"ClearTrafficManeuver","Test release");
+        Vector2 after=Pos(worker);
+        for(int i=0;i<500 && Get(worker,"currentState").ToString()=="OrientingForReturn";i++)Step(worker);
+        Require(Pos(worker)==after && worker.CarriedFoodAmount==1 && Get(worker,"currentState").ToString()=="ReturningToNest",
+            "Interrupted turn failed to resume");
+        Debug.Log("RETURN TRAIL CHECK PASS: failed collection, requested safety retreat and orientation resumption");
+        Clear();
+    }
+
     static void ReturnTrail()
     {
+        CheckOrientation();
         var grid=Grid();var ant=Ant(grid,new Vector2(12.5f,.5f),Vector2.left,"Collecting");
         var food=Food(Pos(ant));Set(food.GetComponent<FoodSource>(),"collectionTime",0f);Set(ant,"contactedFoodSource",food.GetComponent<FoodSource>());Call(ant,"CollectFood");
+        Require(Get(ant,"currentState").ToString()=="OrientingForReturn","Collection skipped return turn");
+        for(int n=0;n<500 && Get(ant,"currentState").ToString()=="OrientingForReturn";n++)Step(ant);
         Require(Get(ant,"currentState").ToString()=="ReturningToNest"&&ant.CarriedFoodAmount==1,"Collection did not default to PI return");
         UnityEngine.Object.DestroyImmediate(food.gameObject);
         for(int n=0;n<200;n++){Step(ant);Require(Get(ant,"currentState").ToString()=="ReturningToNest","First ant followed its new deposits");}
@@ -470,7 +566,12 @@ public static class AdvancedNavigationValidation
 
         ant=Ant(grid,new Vector2(start+2,.5f),Vector2.right);Call(ant,"UpdateFoodTrailDetection");
         Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail","Second outbound ant could not follow established trail");UnityEngine.Object.DestroyImmediate(ant.gameObject);
-        ant=Ant(grid,new Vector2(11.5f,.5f),Vector2.left,"ReturningToNest");Set(ant,"carriedFoodAmount",1f);Call(ant,"UpdateFoodTrailDetection");
+        ant=Ant(grid,new Vector2(11.5f,.5f),Vector2.right,"Collecting");
+        food=Food(Pos(ant));Set(food.GetComponent<FoodSource>(),"collectionTime",0f);
+        Set(ant,"contactedFoodSource",food.GetComponent<FoodSource>());Step(ant);
+        Require((bool)Get(ant,"orientToTrail"),"Second pickup ignored first worker's deposits");
+        for(int n=0;n<500 && Get(ant,"currentState").ToString()=="OrientingForReturn";n++)Step(ant);
+        UnityEngine.Object.DestroyImmediate(food.gameObject);
         Require(Get(ant,"currentState").ToString()=="FollowingFoodTrail"&&(bool)Get(ant,"trailReturningHome"),"Subsequent loaded return rejected established route");
         Step(ant);Require(((Vector2)Get(ant,"trailHeading")).x<-.9f,"Inbound polarity wrong");
         Debug.Log("RETURN TRAIL CHECK PASS: next outbound ant and subsequent loaded inbound ant use established route");

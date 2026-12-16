@@ -53,7 +53,9 @@ public static class AntAvoidanceValidation
             Require((Vector2)Get(a,"homeVector")==Vector2.one*7 && (Vector2)Get(a,"generalDirection")==Vector2.right,"Avoidance overwrote goal");
             Debug.Log("ANT AVOIDANCE CHECK PASS: head-on passage, nonpenetration and goal preservation");Clear();
 
-            a=Ant(Vector2.left*2,Vector2.right);b=Ant(Vector2.zero,Vector2.up,.5f);a.speed=30;Physics2D.SyncTransforms();
+            a=Ant(Vector2.left*2,Vector2.right);b=Ant(Vector2.zero,Vector2.up,.5f);a.speed=30;
+            b.speed=0; // The unstepped obstacle must report stationary to the priority solver.
+            Physics2D.SyncTransforms();
             for(int i=0;i<25;i++){Move(a,Vector2.right);Physics2D.SyncTransforms();Require(Vector2.Distance(Pos(a),Pos(b))>=.669f,"High-speed stationary collider clipping");}
             Require(Pos(a).x>1,"High-speed mover could not pass stationary oversized collider");
             Debug.Log("ANT AVOIDANCE CHECK PASS: high-speed safety and stationary collider size");Clear();

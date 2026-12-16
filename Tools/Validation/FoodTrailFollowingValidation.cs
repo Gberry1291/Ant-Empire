@@ -126,6 +126,7 @@ public static class FoodTrailFollowingValidation
             var nestScent=nest.AddComponent<NestScent>();nestScent.scentRadius=1.5f;Set(ant,"nestScent",nestScent);
             Set(ant,"visionRadius",1.25f);bool visualPriority=false,loaded=false;float beforeTrail=0;foreach(var cell in (GridCell[,])Get(grid,"cells"))beforeTrail+=cell.foodTrail;
             var previousSimulation=Physics2D.simulationMode;Physics2D.simulationMode=SimulationMode2D.Script;
+            ant.enabled=true; // Physical collection requires an active worker.
             for(int i=0;i<2500&&storage.Sugar==0;i++){Step(ant);Physics2D.Simulate(Time.fixedDeltaTime);visualPriority|=(bool)Get(ant,"visualNavigationActive");loaded|=ant.CarriedFoodAmount>0;}
             Physics2D.simulationMode=previousSimulation;
             float afterTrail=0;foreach(var cell in (GridCell[,])Get(grid,"cells"))afterTrail+=cell.foodTrail;

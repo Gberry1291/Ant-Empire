@@ -1,4 +1,6 @@
-# Phase 1 border navigation
+# Border navigation
+
+See [Scent recovery and border audit](ScentBorderAudit.md) for the current implementation, test results and reproduction steps. The experiment sections below describe earlier policies in chronological order.
 
 ## Integration
 
@@ -12,13 +14,13 @@ On first obstruction, local tangent clearance and goal alignment choose a side. 
 
 Switching locally sensed colliders updates the current surface without restarting distance, loop or side state. No collider bounds or complete obstacle geometry are used to calculate routes.
 
-Food/nest scent comparison cannot reverse the underlying heading during a detour. Exit goals use four nearby scent-strength samples on the cached detected food source or nest scent, the current PI home vector, the remembered-food vector, or the exploration heading. Scent gradients are refreshed at the existing scent-check interval. Outside border mode the original scent algorithm remains active.
+Food/nest scent comparison cannot reverse the underlying heading during a detour. During ordinary food scent following the ant samples a fresh gradient after each border step. Weak-scent recovery still runs on the scent comparison interval. Outside border mode the original scent algorithm remains active.
 
-An exit requires the goal heading to be physically clear over Border Exit Clearance (at least the existing detection distance and full movement step), a brief confirmation period, and some actual detour travel. The scent comparison baseline is refreshed on exit. There is no requirement to complete a whole perimeter before using an available route.
+Clearance depends on the active task. Food gradient confirmation covers at least direct obstacle sensing and the full next step. Vision requires the corridor to the visible point. PI homing also requires improvement over entry distance. The scent comparison baseline is refreshed on exit.
 
 ## Failure handling
 
-The loop anchor initially records entry, then settles once when the ant acquires preferred boundary clearance. Loop detection requires departure beyond twice the position tolerance, the minimum actual travel, a return near the anchor, a compatible heading, and a currently blocked goal. Collider changes never reset this evidence. This is a likely unsuccessful circuit, not proof of inaccessible food.
+The anchor settles at preferred clearance or after one sensing range of travel. A return near it with compatible heading can indicate failure after departure and minimum travel, or after a near-full signed turn with sufficient travel on a compact circuit. A clear cached goal by itself cannot veto failure. Collider changes preserve the attempt.
 
 A failed circuit records one temporary failed position, side, expiry and attempt count. Reentry near that location tries the opposite side. After two failed food approaches, food-scent acquisition is suppressed briefly while normal search resumes. Physical food contact still takes priority. Exploring ants report one failure to the existing frustration system. Homing ants keep returning and retain their food load.
 

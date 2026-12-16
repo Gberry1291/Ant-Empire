@@ -125,6 +125,7 @@ public static class ShortRangeVisionValidation
             ant.gameObject.AddComponent<CircleCollider2D>().radius=.15f;ant.GetComponent<CircleCollider2D>().isTrigger=true;
             wall=Wall(new Vector2(.6f,0),new Vector2(.1f,1.5f));Physics2D.SyncTransforms();bool detour=false,seen=false;
             var simulation=Physics2D.simulationMode;Physics2D.simulationMode=SimulationMode2D.Script;
+            ant.enabled=true; // Physical collection requires an active worker.
             for(int i=0;i<800&&ant.CarriedFoodAmount==0;i++){Step(ant);Physics2D.Simulate(Time.fixedDeltaTime);detour|=(bool)Get(ant,"isFollowingBorder");seen|=(bool)Get(ant,"visualNavigationActive");}
             Physics2D.simulationMode=simulation;
             Require(detour&&seen&&ant.CarriedFoodAmount==1f,"Rounding stick did not visually acquire/collect food: "+Pos(ant)+" "+Get(ant,"currentState"));
@@ -134,6 +135,7 @@ public static class ShortRangeVisionValidation
             var nest=new GameObject("VisionTestNest");var storage=nest.AddComponent<NestStorage>();Set(ant,"nestStorage",storage);Set(ant,"nestPosition",Vector2.zero);
             var gridObject=new GameObject("VisionTestGrid");gridObject.transform.position=new Vector2(-5,-5);var grid=gridObject.AddComponent<PheromoneGrid>();grid.foodTrailEvaporationRate=0;Set(ant,"pheromoneGrid",grid);
             simulation=Physics2D.simulationMode;Physics2D.simulationMode=SimulationMode2D.Script;Physics2D.SyncTransforms();bool visualNest=false;
+            ant.enabled=true;
             for(int i=0;i<1000&&storage.Sugar==0;i++)
             {
                 Step(ant);Physics2D.Simulate(Time.fixedDeltaTime);

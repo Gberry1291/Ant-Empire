@@ -54,11 +54,97 @@ public static class BorderValidation
     {
         Call(ant, "FollowScent"); Physics2D.SyncTransforms();
     }
+    static void Circles()
+    {
+        bool passed = true;
+        foreach (float radius in new[]{.12f,.7f,1.3f})
+        foreach (int angle in new[]{0,90,215})
+        {
+            UnityEngine.Random.InitState(42+angle);
+            var ant=Ant();
+            var body=ant.GetComponent<Rigidbody2D>();
+            Vector2 axis=Quaternion.Euler(0,0,angle)*Vector2.right;
+            ant.transform.rotation=Quaternion.Euler(0,0,angle);
+            var solid=new GameObject("Solid stick");
+            solid.layer=6;
+            solid.transform.position=axis*2.5f;
+            solid.AddComponent<CircleCollider2D>().radius=radius;
+            var source=Food(axis*5);
+            Set(ant,"trackedFoodScent",source);
+            Physics2D.SyncTransforms();
+            float sweep=0, travel=0, minimum=1;
+            bool reached=false;
+            int steps=0;
+            for(int i=0;i<Mathf.CeilToInt(15/Time.deltaTime);i++)
+            {
+                Vector2 before=body.position;
+                Follow(ant);
+                Vector2 offset=body.position-axis*2.5f;
+                Require(offset.magnitude>=radius+.145f,"Circle penetration");
+                if((bool)Get(ant,"isFollowingBorder"))
+                {
+                    steps++;
+                    travel+=Vector2.Distance(before,body.position);
+                    sweep+=Vector2.SignedAngle(before-axis*2.5f,offset);
+                    minimum=Mathf.Min(minimum,source.GetScentStrength(body.position));
+                }
+                if(Get(ant,"currentState").ToString()!="FollowingScent") break;
+                if(Vector2.Distance(body.position,axis*5)<.35f) { reached=true; break; }
+            }
+            Debug.Log($"CIRCLE r={radius} angle={angle} reached={reached} seconds={steps*Time.deltaTime:F2} travel={travel:F2} turns={sweep/360:F2} minimum={minimum:F3} entries={Get(ant,"navigationEntrySequence")} failures={Get(ant,"failedBorderAttempts")} result={Get(ant,"lastDetourResult")} state={Get(ant,"currentState")}");
+            passed &= reached && minimum>.25f && Mathf.Abs(sweep)<360 && (int)Get(ant,"navigationEntrySequence")==1 &&
+                (string)Get(ant,"lastDetourResult")=="Clear food scent gradient";
+            Clear();
+        }
+        Require(passed,"Strong scent circle regression");
+        foreach (float radius in new[]{.12f,1.3f})
+        {
+            UnityEngine.Random.InitState(43);
+            var ant=Ant();
+            var solid=new GameObject("Solid stick");
+            solid.layer=6;
+            solid.transform.position=Vector2.right*2.5f;
+            solid.AddComponent<CircleCollider2D>().radius=radius;
+            Set(ant,"trackedFoodScent",Food(solid.transform.position));
+            Physics2D.SyncTransforms();
+            float turn=0;
+            var body=ant.GetComponent<Rigidbody2D>();
+            for(int i=0;i<Mathf.CeilToInt(15/Time.deltaTime);i++)
+            {
+                Vector2 before=body.position;
+                Follow(ant);
+                turn+=Vector2.SignedAngle(before-Vector2.right*2.5f,body.position-Vector2.right*2.5f);
+                if((int)Get(ant,"failedBorderAttempts")>0) break;
+            }
+            Debug.Log($"ENCLOSED r={radius} turns={turn/360:F2} result={Get(ant,"lastDetourResult")}");
+            Require((string)Get(ant,"lastDetourResult")=="Likely unsuccessful loop" && Mathf.Abs(turn)<540,"Missed first circuit");
+            Clear();
+        }
+    }
     static void Checks()
     {
         try
         {
             Require(Time.deltaTime > 0, "Play Mode delta time is zero");
+            Circles();
+            UnityEngine.Random.InitState(43);
+            var weak=Ant(); weak.speed=3; weak.scentCheckTime=.1f;
+            var signal=Food(Vector2.right*5);signal.scentRadius=5.1f;
+            Set(weak,"trackedFoodScent",signal);
+            var barrier=Box(Vector2.right*2,new Vector2(.2f,9.5f));
+            Physics2D.SyncTransforms();
+            bool lost=false;
+            var weakBody=weak.GetComponent<Rigidbody2D>();
+            for(int i=0;i<1000;i++)
+            {
+                Follow(weak);
+                lost |= signal.GetScentStrength(weakBody.position)==0;
+                Require(barrier.GetComponent<Collider2D>().DistanceToPoint(weakBody.position)>=.145f,"Weak route penetration");
+                if(lost && !(bool)Get(weak,"isFollowingBorder")) break;
+            }
+            Require(lost && (string)Get(weak,"lastDetourResult")=="Food scent recovered",
+                "Large barrier recovery failed: "+weak.NavigationStatus);
+            Debug.Log("BORDER CHECK PASS: large barrier with scent loss and weak recovery");Clear();
             var ant = Ant(); var body = ant.GetComponent<Rigidbody2D>();
             Follow(ant); Require(body.position.x > 0, "Unobstructed movement failed");
             Require(!(bool)Get(ant,"isFollowingBorder"), "Unobstructed ant entered border mode"); Clear();
@@ -101,8 +187,25 @@ public static class BorderValidation
                     if(body.position.x>3.3f) break;
                 }
                 Require(body.position.x>3.3f && excursion>(narrowGap?3f:15f),"Failed extended wall/narrow gap: "+ant.NavigationStatus);
+                Debug.Log($"WALL gap={narrowGap} entries={Get(ant,"navigationEntrySequence")} failures={Get(ant,"failedBorderAttempts")} excursion={excursion}");
+                Require((int)Get(ant,"navigationEntrySequence")==1 && (int)Get(ant,"failedBorderAttempts")==0,
+                    "Premature wall exit and reentry");
                 Debug.Log("BORDER CHECK PASS: "+(narrowGap?"too-narrow gap":"extended wall")+" excursion="+excursion); Clear();
             }
+            ant=Ant(); body=ant.GetComponent<Rigidbody2D>();
+            var rock=new GameObject("Solid stick");rock.layer=6;
+            var outline=rock.AddComponent<PolygonCollider2D>();
+            outline.points=new[]{new Vector2(1.5f,-.6f),new Vector2(1.9f,1.1f),new Vector2(2.7f,.7f),
+                new Vector2(2.35f,.1f),new Vector2(2.9f,-.8f),new Vector2(2,-1)};
+            Set(ant,"trackedFoodScent",Food(new Vector2(5,0)));Physics2D.SyncTransforms();
+            for(int i=0;i<1000 && body.position.x<4.7f;i++)
+            {
+                Follow(ant);
+                Require(outline.DistanceToPoint(body.position)>=.145f,"Polygon penetration");
+            }
+            Require(body.position.x>=4.7f && (string)Get(ant,"lastDetourResult")=="Clear food scent gradient",
+                "Irregular obstacle detour failed");
+            Debug.Log("BORDER CHECK PASS: irregular polygon"); Clear();
             // A local change of collider must preserve the current circuit record.
             ant=Ant(); body=ant.GetComponent<Rigidbody2D>();
             var first=Box(new Vector2(2,-1),new Vector2(.2f,4));
@@ -209,17 +312,17 @@ public static class BorderValidation
                 for(int i=0;i<5000;i++)
                 {
                     Follow(ant);
-                    if((string)Get(ant,"lastDetourResult")=="Useful route found" && !(bool)Get(ant,"isFollowingBorder")) break;
+                    if((string)Get(ant,"lastDetourResult")=="Clear food scent gradient" && !(bool)Get(ant,"isFollowingBorder")) break;
                 }
                 Require(events.Exists(e=>e.Contains("event=BorderEntered") && e.Contains("mode=FollowingBorder")),"Missing border-entry event");
-                Require(events.Exists(e=>e.Contains("event=BorderExited") && e.Contains("mode=Direct") && e.Contains("Useful route found")),"Missing exit reason/mode");
+                Require(events.Exists(e=>e.Contains("event=BorderExited") && e.Contains("mode=Direct") && e.Contains("Clear food scent gradient")),"Missing exit reason/mode");
                 Require(events.Exists(e=>e.Contains("event=BorderDirectionChanged") && e.Contains("borderDirectionChanged=True")),"Missing corner direction event");
                 float exitedDistance=(float)Get(ant,"navigationDistanceSinceEntry");
                 Vector2 directGoal=(Vector2)ant.transform.TransformDirection((Vector2)Get(ant,"generalDirection"));
                 Call(ant,"MoveWithObstacles",directGoal);
                 Require((float)Get(ant,"navigationDistanceSinceEntry")>exitedDistance,"Direct travel missing from diagnostic distance");
                 Call(ant,"UpdateScentDirection",-1f);
-                Require(events.Exists(e=>e.Contains("event=FoodScentReversal") && e.Contains("foodScentReversal=True") && e.Contains("mode=Direct") && e.Contains("Useful route found")),"Missing post-exit food reversal event");
+                Require(events.Exists(e=>e.Contains("event=FoodScentReversal") && e.Contains("foodScentReversal=True") && e.Contains("mode=Direct") && e.Contains("Clear food scent gradient")),"Missing post-exit food reversal event");
                 Vector2 reversedGoal=(Vector2)ant.transform.TransformDirection((Vector2)Get(ant,"generalDirection"));
                 Box(body.position+reversedGoal*.5f,new Vector2(.2f,.2f)); Physics2D.SyncTransforms();
                 Call(ant,"MoveWithObstacles",reversedGoal);
