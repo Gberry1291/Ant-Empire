@@ -1299,7 +1299,7 @@ public partial class AntMovement : MonoBehaviour
             }
         }
 
-        if (!trafficEvaluated && !excavationTrafficHandover && (trafficPassing || trafficYielding))
+        if (!trafficEvaluated && !excavationTrafficHandover && (trafficPassing || trafficYielding || yieldTo != null || proceedingPast != null))
             ClearTrafficManeuver("Movement paused or task completed");
 
         // Track actual world displacement for every movement state in one place.
@@ -1897,6 +1897,7 @@ public partial class AntMovement : MonoBehaviour
 
         MoveWithObstacles(currentDirection);
         nextPosition = Position;
+        if (yieldTo != null && position == nextPosition) return;
         ObserveProgress(nextPosition, Vector2.Distance(position, nextPosition));
         if (currentState != AntState.Exploring) return;
         if (committedAfterSniff)

@@ -6,6 +6,7 @@ param(
     [switch]$FoodScentRecovery,
     [switch]$ReturnHomeExit,
     [switch]$AntAvoidance,
+    [switch]$RouteTraffic,
     [switch]$FoodTrail,
     [switch]$FoodTrailDetection,
     [switch]$FoodTrailFollowing,
@@ -43,6 +44,11 @@ foreach ($packageName in @('com.unity.ugui','com.unity.inputsystem')) {
 }
 @{dependencies=$validationDependencies} | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath "$validationPath\Packages\manifest.json"
 $validationMethod = 'BorderValidation.Run'
+if ($RouteTraffic) {
+    Copy-Item -LiteralPath "$PSScriptRoot\RouteTrafficValidation.cs" -Destination "$validationPath\Assets\Editor"
+    $validationMethod = 'RouteTrafficValidation.Run'
+    $logPath = Join-Path $repositoryPath 'Temp\RouteTrafficValidation.log'
+}
 if ($Portals) {
     Copy-Item -LiteralPath "$PSScriptRoot\PortalValidation.cs" -Destination "$validationPath\Assets\Editor"
     $validationMethod = 'PortalValidation.Run'
@@ -160,5 +166,5 @@ if ($ValidationWorkspace -ne 'BorderValidation') {
 $validationArguments = @('-batchmode', '-projectPath', ('"' + $validationPath + '"'), '-executeMethod', $validationMethod, '-logFile', ('"' + $logPath + '"'))
 $validationArguments += if ($RenderWorldLayers -or $RenderUndergroundTerrain) { '-force-d3d11' } else { '-nographics' }
 $validationProcess = Start-Process -FilePath $UnityEditorPath -ArgumentList $validationArguments -WindowStyle Hidden -Wait -PassThru
-Select-String -LiteralPath $logPath -Pattern 'PORTAL CHECK', 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'QUEEN CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
+Select-String -LiteralPath $logPath -Pattern '^ROUTE ', 'PORTAL CHECK', 'BORDER CHECK PASS:', 'TARGET CHECK PASS:', 'FRESH SCENT CHECK PASS:', 'RECOVERY CHECK PASS:', 'HOME EXIT CHECK PASS:', 'ANT AVOIDANCE CHECK PASS:', 'FOOD TRAIL CHECK PASS:', 'TRAIL DETECTION CHECK PASS:', 'TRAIL FOLLOW CHECK PASS:', 'VISION CHECK PASS:', 'PHASE52 CHECK PASS:', 'PHASE53 CHECK PASS:', 'PHASE6 CHECK PASS:', 'RETURN TRAIL CHECK PASS:', 'OBSTACLE SENSORY CHECK PASS:', 'NEST APPROACH CHECK PASS:', 'WORLD LAYER CHECK PASS:', 'WORLD LAYER CAPTURE:', 'TERRAIN CHECK PASS:', 'TERRAIN CAPTURE:', 'MEMBERSHIP CHECK PASS:', 'EXCAVATION CHECK PASS:', 'RETURN ROUTE CHECK PASS:', 'QUEEN CHECK PASS:', 'Exception:', 'error CS' | ForEach-Object { $_.Line }
 if ($validationProcess.ExitCode -ne 0) { throw "Unity validation failed; inspect $logPath" }

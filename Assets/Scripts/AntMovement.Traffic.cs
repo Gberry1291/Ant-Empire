@@ -39,6 +39,114 @@ public partial class AntMovement
     private int trafficReportedLane;
     public bool IsLoaded => CarriedFoodAmount > 0f || (excavationController != null && excavationController.CarryingDirt);
 
+    private enum PathCommitment { Low, Medium, Destination, High }
+    private bool EstablishedTrail => currentState == AntState.FollowingFoodTrail && trailJoined;
+    private PathCommitment Commitment => EstablishedTrail ? PathCommitment.High :
+        visualNavigationActive ? PathCommitment.Destination :
+        currentState == AntState.Exploring ? PathCommitment.Low : PathCommitment.Medium;
+    private int RoutePriority => EstablishedTrail ? (IsLoaded ? 5 : 4) :
+        IsLoaded ? 3 : Commitment == PathCommitment.Low ? 1 : 2;
+
+    [SerializeField, Min(.25f)] private float routeStallTimeout = 2f;
+    private AntMovement yieldTo, proceedingPast;
+    private AntMovement escalatedPeer;
+    private float escalationRemaining;
+    private AntState yieldTask;
+    private VisualTargetKind yieldTarget;
+    private Vector2 progressSample, waitOrigin;
+    private float crossingWait, crossingStall, waitCredit;
+    private string crossingEnd = "None", yieldReason = "None", crossingEscalation = "None";
+    private bool Aged => waitCredit >= routeStallTimeout;
+    private bool CrossingTimedOut => crossingStall >= routeStallTimeout || crossingWait >= 3f * routeStallTimeout;
+    private bool NearTrafficPortal => portalSteering || (portal != null &&
+        Vector2.Distance(Position, portal.Center) <= portal.Reach(this) + antDetectionRadius);
+    private bool RouteParticipant => isActiveAndEnabled && !Underground && !InTransit &&
+        !NearTrafficPortal && !isFollowingBorder && !trafficPassing &&
+        currentState != AntState.OrientingForReturn && currentState != AntState.Collecting &&
+        !(excavationController != null && excavationController.ControlsMovement);
+
+    bool RoutePair(AntMovement peer) => (EstablishedTrail || peer.EstablishedTrail) &&
+        RouteParticipant && peer.RouteParticipant && WorldContext.Same(this, peer);
+
+    bool YieldsTo(AntMovement peer) => yieldTo == peer && peer != null &&
+        peer.currentState == yieldTask && peer.visualTargetKind == yieldTarget &&
+        currentState == trafficTask && visualTargetKind == trafficVisualTask;
+
+    bool GoesFirst(AntMovement peer)
+    {
+        // Age applies only to new encounters. Both participants consult the
+        // loser's commitment before ranks, including during a blocked step.
+        if (YieldsTo(peer)) return false;
+        if (peer.YieldsTo(this)) return true;
+        if (Aged != peer.Aged) return Aged;
+        return RoutePriority != peer.RoutePriority ? RoutePriority > peer.RoutePriority : HasTrafficPriority(peer);
+    }
+
+    // Compare moving discs before either worker enters the other's swept strip.
+    // Once stopped, keep the agreement until the winner clears the waiting ray.
+    bool CrossingConflict(AntMovement peer, Vector2 delta, Vector2 bearing, float clearance)
+    {
+        Vector2 relative = trafficIntention * speed - bearing * peer.speed;
+        float closing = Vector2.Dot(delta, relative);
+        float margin = clearance + .02f;
+        if (YieldsTo(peer) || peer.YieldsTo(this))
+        {
+            bool waiting = YieldsTo(peer);
+            Vector2 offset = waiting ? delta : -delta;
+            Vector2 route = waiting ? trafficIntention : bearing;
+            Vector2 lateral = offset - route * Mathf.Max(0f, Vector2.Dot(offset, route));
+            if (lateral.sqrMagnitude < margin * margin)
+                return true;
+        }
+        if (closing <= 0f) return false;
+        float time = closing / Mathf.Max(.0001f, relative.sqrMagnitude);
+        return time <= 1f && (delta - relative * time).sqrMagnitude < margin * margin;
+    }
+
+    void ReleaseCrossing(string reason)
+    {
+        if (ReferenceEquals(yieldTo, null)) return;
+        crossingEnd = reason;
+        LogTraffic(reason);
+        yieldTo = null;
+        crossingWait = crossingStall = 0f;
+    }
+
+    void UpdateCrossing(AntMovement winner, float dt)
+    {
+        if (yieldTo != null && !YieldsTo(yieldTo)) ReleaseCrossing("Crossing task changed");
+        if (winner == null || winner != yieldTo)
+        {
+            ReleaseCrossing("Crossing cleared or peer unavailable");
+            if (winner != null)
+            {
+                yieldTo = winner;
+                yieldTask = winner.currentState;
+                yieldTarget = winner.visualTargetKind;
+                progressSample = winner.Position;
+                yieldReason = winner.Aged != Aged ? "Wait credit" :
+                    winner.RoutePriority != RoutePriority ? "Route priority" : "Stable tie break";
+                crossingEscalation = "None";
+                if (logTrafficEvents) LogTraffic($"Yielding to {TrafficPeerLabel(winner)} ({yieldReason})");
+            }
+        }
+        if (winner == null)
+        {
+            if (!Aged || Vector2.Distance(Position, waitOrigin) > AntFootprintRadius() * 2f)
+                waitCredit = 0f;
+            return;
+        }
+        waitOrigin = Position;
+        waitCredit += dt;
+        crossingWait += dt;
+        crossingStall += dt;
+        if (Vector2.Dot(winner.Position - progressSample, winner.trafficIntention) >= .025f)
+        {
+            progressSample = winner.Position;
+            crossingStall = 0f;
+        }
+    }
+
     bool HasTrafficPriority(AntMovement peer) =>
         IsLoaded != peer.IsLoaded ? IsLoaded : GetEntityId().GetHashCode() < peer.GetEntityId().GetHashCode();
 
@@ -62,13 +170,17 @@ public partial class AntMovement
     internal bool ExcavationTrafficSteering => TrafficOwnsSteering;
     internal bool ExcavationTrafficActive => trafficOwnedStep || trafficFollowingPeer != null;
     internal float TrafficProgressGrace => Mathf.Max(passingCommitmentDuration, trafficRetreating ? trafficRetreatTimeout : 0f) + trafficYieldDuration;
-    private string TrafficMode => trafficYielding ? "Waiting for peer to pass" :
+    private string TrafficMode => yieldTo != null ? "Yielding at crossing" :
+        trafficYielding ? "Waiting for peer to pass" :
         trafficRetreating ? (trafficBlocker != null ? "Waiting for retreat space" : "Retreating") :
         trafficPassing ? "Passing right" : trafficFollowingPeer != null ? "Following" : "Normal";
     public string TrafficStatus =>
+        $"Path: {Commitment}    Route priority: {RoutePriority}    Crossing: {(yieldTo != null ? "Yielding to " + TrafficPeerLabel(yieldTo) : proceedingPast != null ? "Proceeding past " + TrafficPeerLabel(proceedingPast) : "None")}\n" +
+        $"Last yield: {yieldReason}    Wait: {crossingWait:F2}s    No progress: {crossingStall:F2}s\n" +
+        $"Escalation: {crossingEscalation}    Last release: {crossingEnd}\n" +
         $"Traffic: {TrafficMode}    " +
-        $"Authority: {(trafficOwnedStep || trafficFollowingPeer != null ? "Traffic" : isFollowingBorder ? "Border" : "Task")}\n" +
-        $"Load: {(IsLoaded ? "Loaded" : "Empty")}    Right of way: {(trafficPeer == null ? "None" : HasTrafficPriority(trafficPeer) ? "Own" : "Peer")}\n" +
+        $"Authority: {(trafficOwnedStep || trafficFollowingPeer != null || yieldTo != null ? "Traffic" : isFollowingBorder ? "Border" : "Task")}\n" +
+        $"Load: {(IsLoaded ? "Loaded" : "Empty")}    Right of way: {(yieldTo != null ? "Peer" : proceedingPast != null ? "Own" : trafficPeer == null ? "None" : HasTrafficPriority(trafficPeer) ? "Own" : "Peer")}\n" +
         $"Navigation: {trafficIntention:F2}    Movement: {trafficMovementIntention:F2}    Executed: {trafficActual:F2}\n" +
         $"Peer: {TrafficPeerLabel(trafficPeer != null ? trafficPeer : trafficFollowingPeer)}    Maneuver: {trafficElapsed:F1}s    Last end: {trafficEndReason}\n" +
         $"Retreat: {retreatElapsed:F1}s / {retreatDistance:F2} units    Direction: {retreatDirection:F2}\n" +
@@ -82,6 +194,11 @@ public partial class AntMovement
 
     internal void ClearTrafficManeuver(string reason)
     {
+        ReleaseCrossing(reason);
+        escalatedPeer = null;
+        escalationRemaining = 0f;
+        proceedingPast = null;
+        waitCredit = 0f;
         if (trafficPassing || trafficYielding)
         {
             trafficEndReason = reason;
@@ -211,13 +328,17 @@ public partial class AntMovement
 
         bool emptyFrontSearch = !IsLoaded && excavationController != null &&
             excavationController.SearchingExcavationFront;
-        bool nearPortal = portalSteering || (portal != null &&
-            Vector2.Distance(Position, portal.Center) <= portal.Reach(this) + antDetectionRadius);
+        bool nearPortal = NearTrafficPortal;
+        if (escalatedPeer != null && (escalationRemaining -= dt) <= 0f) escalatedPeer = null;
         int encounter = -1;
         float closest = float.PositiveInfinity, followScale = 1f, followLimit = step;
         Vector2 escape = Vector2.zero;
         bool peerPresent = false;
         AntMovement spaceRequester = null;
+        AntMovement winner = null;
+        proceedingPast = null;
+        float crossingDistance = float.PositiveInfinity;
+        bool backOut = false;
         for (int i = 0; i < nearbyAntCount; i++)
         {
             AntMovement peer = nearbyAntOwners[i];
@@ -242,11 +363,63 @@ public partial class AntMovement
             if (currentState == AntState.OrientingForReturn) continue;
             float ahead = Vector2.Dot(delta, trafficIntention);
             float across = Mathf.Abs(Vector2.Dot(delta, new Vector2(trafficIntention.y, -trafficIntention.x)));
-            if (ahead < 0f || ahead > combined + Mathf.Max(antDetectionRadius, step * 2f) || across > combined + .04f) continue;
             Vector2 peerIntention = peer.trafficIntention.sqrMagnitude > .001f
                 ? peer.trafficIntention : peer.NavigationIntention(peer.currentDirection);
-            float alignment = peer == previousFollowingPeer ? .6f : .75f;
-            bool sameDirection = !peer.TrafficStationary && Vector2.Dot(trafficIntention, peerIntention) > alignment;
+            // float alignment = peer == previousFollowingPeer ? .6f : .75f;
+            float alignment = peer == previousFollowingPeer ? .35f : .5f;
+            float dot = Vector2.Dot(trafficIntention, peerIntention);
+            bool routePair = RoutePair(peer) && !TrafficStationary;
+            // Both views of a queue must use the same hysteresis at a bend.
+            if (routePair && peer.previousFollowingPeer == this) alignment = .35f;
+            bool pausedLeader = routePair && peer.speed <= 0f &&
+                (peer.EstablishedTrail || peer.currentState == AntState.Exploring || peer.visualNavigationActive) &&
+                (peer != previousFollowingPeer || followingStall < routeStallTimeout);
+            bool sameDirection = (!peer.TrafficStationary || pausedLeader) && dot > alignment;
+            if (routePair && (!peer.TrafficStationary || pausedLeader && YieldsTo(peer)) &&
+                !sameDirection && dot >= -.4f && escalatedPeer != peer && peer.escalatedPeer != this &&
+                peerIntention.sqrMagnitude > .001f && trafficIntention.sqrMagnitude > .001f)
+            {
+                // A crossing outside the predicted collision window needs no pass.
+                if (!pausedLeader && !CrossingConflict(peer, delta, peerIntention, combined)) continue;
+                bool first = GoesFirst(peer);
+                AntMovement waiter = first ? peer : this;
+                if (waiter.YieldsTo(first ? this : peer) && waiter.CrossingTimedOut)
+                {
+                    if (!first)
+                    {
+                        escalatedPeer = peer;
+                        escalationRemaining = passingCommitmentDuration;
+                        crossingEscalation = "Wait limit reached";
+                        ReleaseCrossing("Crossing stalled, allowing normal avoidance");
+                    }
+                }
+                else
+                {
+                    if (first) proceedingPast = peer;
+                    else if (winner == null || winner != yieldTo && (peer == yieldTo || distance < crossingDistance))
+                    {
+                        winner = peer;
+                        crossingDistance = distance;
+                        float along = Vector2.Dot(-delta, peerIntention);
+                        backOut = peer == yieldTo && crossingStall >= trafficYieldDuration && along > 0f &&
+                            (-delta - along * peerIntention).magnitude < combined + .01f;
+                    }
+                    continue;
+                }
+            }
+            if (ahead < 0f || ahead > combined + Mathf.Max(antDetectionRadius, step * 2f) || across > combined + .04f) continue;
+            // A worker finishing a pickup may free the corridor on its own.
+            // Approach the stop line without drafting it into an agreement.
+            // A prolonged stop falls through to the ordinary stationary pass.
+            bool approachingPickup = visualNavigationActive && visualTargetKind == VisualTargetKind.Food &&
+                peer.contactedFoodSource != null && visualTarget == peer.contactedFoodSource;
+            if ((EstablishedTrail || approachingPickup) && RouteParticipant && !peer.Underground && !peer.InTransit &&
+                (peer.currentState == AntState.Collecting || peer.currentState == AntState.OrientingForReturn) &&
+                (previousFollowingPeer != peer || followingStall < trafficYieldDuration))
+            {
+                if (across >= combined) continue;
+                sameDirection = true;
+            }
             // A clear sidestep can leave a queue even when its new bearing no
             // longer matches the searcher it was following along the front.
             if (emptyFrontSearch && excavationLateralStep && !peer.IsLoaded && !peer.trafficPassing &&
@@ -260,6 +433,19 @@ public partial class AntMovement
             // Two radial approaches can be side by side. Use the actual
             // contact distance so neither mistakes the other for a leader.
             if (nearPortal && sameDirection && across >= combined) continue;
+            // Converging workers can all project ahead of one another at food or home.
+            // After a stall, follow only closer workers at this same contact.
+            // This also breaks cycles longer than two. Keep the physical sweep.
+            if (sameDirection && !Underground && !portalSteering && visualNavigationActive &&
+                (visualTargetKind == VisualTargetKind.Food || visualTargetKind == VisualTargetKind.Nest && portal == null) &&
+                peer.visualNavigationActive &&
+                visualTarget != null && visualTarget == peer.visualTarget &&
+                followingStall >= trafficYieldDuration)
+            {
+                float remaining = (visibleTargetPoint - Position).sqrMagnitude;
+                float theirs = (peer.visibleTargetPoint - peer.Position).sqrMagnitude;
+                if (remaining < theirs || remaining == theirs && HasTrafficPriority(peer)) continue;
+            }
             if (sameDirection)
             {
                 float gap = Mathf.Max(0f, ahead - combined);
@@ -287,6 +473,7 @@ public partial class AntMovement
                 peer.excavationController != null && peer.excavationController.IsDigging) continue;
             if (distance < closest) { closest = distance; encounter = i; }
         }
+        UpdateCrossing(winner, dt);
         if (trafficRetreating && !RetreatEncounterValid())
         {
             ClearTrafficManeuver("Retreat encounter ended");
@@ -337,7 +524,7 @@ public partial class AntMovement
                 trafficRetryRemaining = Mathf.Max(.02f, trafficYieldDuration);
             }
         }
-        if (!trafficPassing && !continuing && encounter >= 0 && trafficFollowingPeer == null && trafficRetryRemaining <= 0f)
+        if (!trafficPassing && !continuing && encounter >= 0 && winner == null && trafficFollowingPeer == null && trafficRetryRemaining <= 0f)
         {
             trafficPassing = true;
             trafficPeer = nearbyAntOwners[encounter];
@@ -379,6 +566,24 @@ public partial class AntMovement
         Vector2 chosen = heading.normalized;
         float requestedStep = step;
         step = Mathf.Min(step * followScale, trafficPassing ? step : followLimit);
+        if (yieldTo != null && escape.sqrMagnitude <= .000001f)
+        {
+            antMovementAdjusted = true;
+            if (!backOut)
+            {
+                antMovementBlocked = true;
+                trafficMovementIntention = Vector2.zero;
+                return;
+            }
+            chosen = -trafficIntention;
+            if (crossingEscalation == "None")
+            {
+                crossingEscalation = "Backing clear of blocked crossing";
+                LogTraffic(crossingEscalation);
+            }
+            step = Mathf.Min(requestedStep, .04f);
+            followScale = 1f;
+        }
         if (trafficRetreating)
         {
             chosen = ChooseRetreatHeading(ownRadius, ref step);
@@ -420,7 +625,9 @@ public partial class AntMovement
         }
         if (followScale < .999f) antMovementAdjusted = true;
         float travel = EvaluateLocalTravel(chosen, step, ownRadius, out trafficRestriction, out trafficBlocker);
-        if (!trafficRetreating && travel < step * .9f && (trafficPassing || !emptyFrontSearch && trafficFollowingPeer == null && trafficBlocker != null || escape.sqrMagnitude > .000001f))
+        bool holdRoute = yieldTo != null || trafficBlocker != null &&
+            (trafficBlocker == proceedingPast || trafficBlocker.YieldsTo(this) && RoutePair(trafficBlocker));
+        if (!trafficRetreating && travel < step * .9f && (trafficPassing || !holdRoute && !emptyFrontSearch && trafficFollowingPeer == null && trafficBlocker != null || escape.sqrMagnitude > .000001f))
         {
             Vector2 reference = trafficPassing ? trafficReference : trafficIntention;
             AntMovement conflict = trafficPeer != null ? trafficPeer : encounter >= 0 ? nearbyAntOwners[encounter] : null;
